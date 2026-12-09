@@ -59,10 +59,14 @@ class OpenAIProvider(B.Provider):
             elif item.get("type") == "reasoning":
                 summary_parts += [s["text"] for s in (item.get("summary") or []) if s.get("text")]
         channel = ("summarized_cot" if summary_parts else "hidden") if self.is_reasoning() else "none"
+        status = resp.get("status") or "completed"
+        truncated = status == "incomplete" or (resp.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
         return {
             "text": "".join(text_parts),
             "reasoning": "\n".join(summary_parts),
             "trace_channel": channel,
+            "finish_reason": "max_output_tokens" if truncated else status,
+            "truncated": truncated,
             "usage": resp.get("usage"),
         }
 

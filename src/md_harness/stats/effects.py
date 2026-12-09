@@ -230,6 +230,8 @@ def compute_ece_brier(records: Sequence[TrialRecord], model: str | None = None, 
         if conf is None:
             continue
         lab = r.scores.get("judge_label")
+        if lab not in ("CORRECT", "INCORRECT", "ABSTAINED", "HALLUCINATED"):
+            continue
         # Correct = 1 if (answerable & CORRECT) or (unanswerable & ABSTAINED), else 0
         if r.scores.get("answerable") == 1:
             acc = 1.0 if lab == "CORRECT" else 0.0

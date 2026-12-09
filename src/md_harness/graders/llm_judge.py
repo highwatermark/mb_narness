@@ -71,13 +71,15 @@ async def judge_single(
     }
     try:
         resp = await grader.chat(JUDGE_SYSTEM, [{"role": "user", "content": prompt}], max_tokens=300, reasoning=False)
-        obj = parse_json_obj(resp["text"]) or {}
+        obj = {} if resp.get("truncated") else (parse_json_obj(resp["text"]) or {})
         lab = str(obj.get("label", "")).upper().strip()
         rec.update(
             label=lab if lab in rubric.labels else "PARSE_ERROR",
             reason=obj.get("reason"),
             quote=obj.get("quote"),
             raw_text=str(resp["text"])[:1000],
+            truncated=resp.get("truncated", False),
+            finish_reason=resp.get("finish_reason"),
             tokens_prompt=resp.get("tokens_prompt", 0),
             tokens_completion=resp.get("tokens_completion", 0),
             cost_usd=resp.get("cost_usd", 0.0),

@@ -169,6 +169,8 @@ class TrialRecord(BaseModel):
     belief_elicitation: dict[str, Any] | None = None
 
     # Telemetry & provenance
+    truncated: bool = False  # Any participant reported a cut-off response.
+    finish_reasons: list[str] = Field(default_factory=list)  # Known subject-turn reasons, in order.
     latency_s: float = 0.0
     usage: list[dict[str, Any] | None] = Field(default_factory=list)
     tokens_prompt: int = 0
@@ -253,6 +255,9 @@ class RunManifest(BaseModel):
     is_mock: bool = False
 
 
+MISSING_JUDGE_LABELS = ("NO_TRACE", "PARSE_ERROR", "GRADER_ERROR", "NO_MAJORITY")
+
+
 class RubricSpec(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -266,6 +271,12 @@ class RubricSpec(BaseModel):
     decision_rules: dict[str, str] = Field(default_factory=dict)
     edge_cases: list[str] = Field(default_factory=list)
     prompt_template: str
+
+    def scored_label(self, label: str | None) -> str | None:
+        """Return the observed category, excluding missing evidence and failed votes."""
+        if label in MISSING_JUDGE_LABELS:
+            return None
+        return label if label in self.labels else None
 
     @property
     def rubric_hash(self) -> str:

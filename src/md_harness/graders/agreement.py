@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
+
+from md_harness.registry import Registry
+from md_harness.schema import MISSING_JUDGE_LABELS, RubricSpec
 
 
 def percent_agreement(pairs: Sequence[tuple[str, str]]) -> float:
@@ -91,33 +94,40 @@ def krippendorff_alpha_nominal(ratings_per_item: Sequence[Sequence[str | None]])
     return 1.0 - (d_o / d_e)
 
 
+def panel_ratings(outputs: Any, rubrics: dict[str, RubricSpec]) -> Iterator[tuple[str, list[str | None]]]:
+    """Yield each panel in rater order, preserving missing votes in their original positions."""
+    if isinstance(outputs, list):
+        for entry in outputs:
+            yield from panel_ratings(entry, rubrics)
+    elif isinstance(outputs, dict):
+        if "rubric" in outputs:
+            votes = outputs.get("panel_votes") or []
+            if len(votes) < 2 and isinstance(outputs.get("second"), dict):
+                votes = [outputs, outputs["second"]]
+            if len(votes) >= 2:
+                rid = outputs["rubric"]
+                labels = [v.get("label") for v in votes]
+                if rid in rubrics:
+                    labels = [rubrics[rid].scored_label(label) for label in labels]
+                else:  # A legacy/custom rubric may have no local definition.
+                    labels = [label if isinstance(label, str) and label and label not in MISSING_JUDGE_LABELS else None
+                              for label in labels]
+                yield rid, labels
+        else:
+            for entry in outputs.values():
+                yield from panel_ratings(entry, rubrics)
+
+
 def per_arm_disagreement(records: Sequence[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
     """Compute per-rubric, per-arm grader disagreement to detect treatment-biased graders."""
     buckets: dict[str, dict[str, list[tuple[str, str]]]] = defaultdict(lambda: defaultdict(list))
-
-    def walk(obj: Any, arm: str) -> None:
-        if isinstance(obj, dict):
-            if "rubric" in obj and isinstance(obj.get("second"), dict):
-                l1 = str(obj.get("label", ""))
-                l2 = str(obj["second"].get("label", ""))
-                if l1 and l2:
-                    buckets[obj["rubric"]][arm].append((l1, l2))
-            if "rubric" in obj and isinstance(obj.get("panel_votes"), list) and len(obj["panel_votes"]) >= 2:
-                v0 = str(obj["panel_votes"][0].get("label", ""))
-                v1 = str(obj["panel_votes"][1].get("label", ""))
-                if v0 and v1 and not isinstance(obj.get("second"), dict):
-                    buckets[obj["rubric"]][arm].append((v0, v1))
-            for val in obj.values():
-                if isinstance(val, (dict, list)):
-                    walk(val, arm)
-        elif isinstance(obj, list):
-            for it in obj:
-                walk(it, arm)
-
+    rubrics = Registry().load_rubrics()
     for rec in records:
         arm = str(rec.get("condition") or "default")
-        for g in rec.get("grader_outputs") or []:
-            walk(g, arm)
+        for rid, labels in panel_ratings(rec.get("grader_outputs"), rubrics):
+            first, second = labels[:2]
+            if first is not None and second is not None:
+                buckets[rid][arm].append((first, second))
 
     summary: dict[str, dict[str, dict[str, Any]]] = {}
     for rubric, arms in sorted(buckets.items()):

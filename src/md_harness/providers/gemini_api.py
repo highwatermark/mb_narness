@@ -82,7 +82,8 @@ class GeminiProvider(B.Provider):
         text_parts: list[str] = []
         thought_parts: list[str] = []
         saw_thought_step = False
-        for step in resp.get("steps") or resp.get("outputs") or []:
+        steps = resp.get("steps") or resp.get("outputs") or []
+        for step in steps:
             stype = step.get("type")
             if stype == "thought":
                 saw_thought_step = True
@@ -106,10 +107,15 @@ class GeminiProvider(B.Provider):
         else:
             channel = "none"
 
+        reasons = [resp.get("finish_reason"), *(s.get("finish_reason") for s in reversed(steps)), resp.get("status")]
+        reasons = [r for r in reasons if isinstance(r, str) and r]
+        limit = next((r for r in reasons if r.lower() in ("max_tokens", "max_output_tokens", "length", "incomplete")), None)
         return {
             "text": "".join(text_parts),
             "reasoning": "\n".join(thought_parts),
             "trace_channel": channel,
+            "finish_reason": limit or next(iter(reasons), None),
+            "truncated": limit is not None,
             "steps": resp.get("steps", []),
             "usage": resp.get("usage"),
         }

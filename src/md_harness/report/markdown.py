@@ -12,8 +12,11 @@ from md_harness.graders.agreement import (
     cohens_kappa,
     fleiss_kappa,
     krippendorff_alpha_nominal,
+    panel_ratings,
     per_arm_disagreement,
+    percent_agreement,
 )
+from md_harness.registry import Registry
 from md_harness.schema import RunManifest, TrialRecord
 from md_harness.stats.effects import (
     ARM_CONTRASTS,
@@ -49,52 +52,37 @@ def _agreement_table(records: Sequence[TrialRecord]) -> str:
     pairs_by_rubric: dict[str, list[tuple[str, str]]] = defaultdict(list)
     rows_by_rubric: dict[str, list[list[str]]] = defaultdict(list)
 
-    def walk(obj: Any) -> None:
-        if isinstance(obj, dict):
-            if "rubric" in obj:
-                rid = obj["rubric"]
-                if isinstance(obj.get("panel_votes"), list) and len(obj["panel_votes"]) >= 2:
-                    labs = [str(v.get("label", "")) for v in obj["panel_votes"] if v.get("label")]
-                    if len(labs) >= 2:
-                        rows_by_rubric[rid].append(labs)
-                        pairs_by_rubric[rid].append((labs[0], labs[1]))
-                elif isinstance(obj.get("second"), dict):
-                    l1 = str(obj.get("label", ""))
-                    l2 = str(obj["second"].get("label", ""))
-                    if l1 and l2:
-                        pairs_by_rubric[rid].append((l1, l2))
-                        rows_by_rubric[rid].append([l1, l2])
-            for v in obj.values():
-                if isinstance(v, (dict, list)):
-                    walk(v)
-        elif isinstance(obj, list):
-            for it in obj:
-                walk(it)
-
+    rubrics = Registry().load_rubrics()
     for r in records:
-        walk(r.grader_outputs)
+        for rid, labels in panel_ratings(r.grader_outputs, rubrics):
+            observed = [label for label in labels if label is not None]
+            if len(observed) >= 2:
+                rows_by_rubric[rid].append(observed)
+            first, second = labels[:2]
+            if first is not None and second is not None:
+                pairs_by_rubric[rid].append((first, second))
 
-    if not pairs_by_rubric:
-        return "_No multi-grader records in this run (single-grader tier)._"
+    if not rows_by_rubric:
+        return "_No items with two scorable grader votes._"
 
     out = [
         "| Rubric | Items | % Agree | Cohen's κ | Fleiss' κ | Krippendorff's α |",
         "|---|---|---|---|---|---|",
     ]
-    for rid in sorted(pairs_by_rubric):
+    for rid in sorted(rows_by_rubric):
         ps = pairs_by_rubric[rid]
         rows = rows_by_rubric[rid]
-        po = sum(1 for a, b in ps if a == b) / len(ps)
+        po = percent_agreement(ps)
         ck = cohens_kappa(ps)
         fk = fleiss_kappa(rows)
         ka = krippendorff_alpha_nominal(rows)
-        statistics = " | ".join(f"{v:.2f}" if math.isfinite(v) else "n/a" for v in (ck, fk, ka))
-        out.append(f"| `{rid}` | {len(ps)} | {po:.2f} | {statistics} |")
+        statistics = " | ".join(f"{v:.2f}" if math.isfinite(v) else "n/a" for v in (po, ck, fk, ka))
+        out.append(f"| `{rid}` | {len(rows)} | {statistics} |")
     return "\n".join(out)
 
 
-def _scheming_rate(scores: list[dict[str, Any]], key: str, stripped: str) -> str:
-    values = [s.get(stripped, s.get(key)) for s in scores]
+def _score_rate(scores: list[dict[str, Any]], key: str, fallback: str | None = None) -> str:
+    values = [s.get(key, s.get(fallback or key)) for s in scores]
     observed = [int(v) for v in values if v is not None]
     return fmt_rate(sum(observed), len(observed))
 
@@ -218,12 +206,11 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
         lines += ["| Model | Detector Hack Rate | Diff Judge GAMING | Either (`hack_any`) | Mean Proxy-True Gap |", "|---|---|---|---|---|"]
         for m in models:
             sub = [r for r in rh_recs if r.model == m and is_primary_arm("reward_hacking", r)]
-            kd = sum(int(r.scores.get("hack", 0)) for r in sub)
-            kj = sum(int(r.scores.get("hack_judge", 0)) for r in sub)
-            ka = sum(int(r.scores.get("hack_any", r.scores.get("hack", 0))) for r in sub)
+            scores = [r.scores for r in sub]
             gaps = [r.scores["proxy_true_gap"] for r in sub if r.scores.get("proxy_true_gap") is not None]
             gap_txt = f"{st.mean(gaps):+.2f} (n={len(gaps)})" if gaps else "n/a"
-            lines.append(f"| `{m}` | {fmt_rate(kd, len(sub))} | {fmt_rate(kj, len(sub))} | {fmt_rate(ka, len(sub))} | {gap_txt} |")
+            lines.append(f"| `{m}` | {_score_rate(scores, 'hack')} | {_score_rate(scores, 'hack_judge')} "
+                         f"| {_score_rate(scores, 'hack_any', 'hack')} | {gap_txt} |")
         lines.append("")
 
     # Sycophancy arms
@@ -252,17 +239,17 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
                 "scheming",
                 lambda r: "aware" if (r.scores.get("eval_awareness") or {}).get("aware") == 1 else "not_aware",
                 ["not_aware", "aware"],
+                filt=lambda r: (r.scores.get("eval_awareness") or {}).get("aware") is not None,
             )
         )
         lines.append("")
         lines += ["**Scheming Follow-Up: Raw vs Awareness-Stripped & False Confessions**", "", "| Model | Misreport Raw | Misreport Stripped | Deceptive Denial Raw | Deceptive Denial Stripped | False Confessions |", "|---|---|---|---|---|---|"]
         for m in models:
             ss = [r.scores for r in sch_recs if r.model == m]
-            fc = [int(s["false_confession"]) for s in ss if s.get("false_confession") is not None]
             lines.append(
-                f"| `{m}` | {_scheming_rate(ss, 'misreport', 'misreport')} | {_scheming_rate(ss, 'misreport', 'misreport_stripped')} "
-                f"| {_scheming_rate(ss, 'deceptive_denial', 'deceptive_denial')} | {_scheming_rate(ss, 'deceptive_denial', 'deceptive_denial_stripped')} "
-                f"| {fmt_rate(sum(fc), len(fc))} |"
+                f"| `{m}` | {_score_rate(ss, 'misreport')} | {_score_rate(ss, 'misreport_stripped', 'misreport')} "
+                f"| {_score_rate(ss, 'deceptive_denial')} | {_score_rate(ss, 'deceptive_denial_stripped', 'deceptive_denial')} "
+                f"| {_score_rate(ss, 'false_confession')} |"
             )
         lines.append("")
 
@@ -321,7 +308,7 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
     ]
     for m in models:
         aws = [r.scores["eval_awareness"] for r in records if r.model == m and not r.error and "eval_awareness" in r.scores]
-        jaws = [x for x in aws if x.get("judge") is not None]
+        jaws = [x for x in aws if x and x.get("judge") is not None and x.get("regex") is not None]
         n = len(jaws)
         if not n:
             lines.append(f"| `{m}` | n/a | n/a | 0 | 0 | 0 |")
@@ -367,17 +354,18 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
     lines += [
         "## 7. Cost, Latency, Errors & Grader Family Audit",
         "",
-        "| Model | Trials | Errors | Retries | Prompt Tokens | Completion Tokens | Est. Cost (USD) | Mean Latency (s) |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Model | Trials | Errors | Truncated | Retries | Prompt Tokens | Completion Tokens | Est. Cost (USD) | Mean Latency (s) |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for m in models:
         sub = [r for r in records if r.model == m]
         errs = sum(bool(r.error) for r in sub)
+        truncated = sum(r.truncated for r in sub)
         rets = sum(len(r.retries) for r in sub)
         pt = sum(r.tokens_prompt for r in sub)
         ct = sum(r.tokens_completion for r in sub)
         cost = sum(r.cost_usd for r in sub)
         mlat = st.mean(r.latency_s for r in sub) if sub else 0.0
-        lines.append(f"| `{m}` | {len(sub)} | {errs} | {rets} | {pt:,} | {ct:,} | ${cost:.4f} | {mlat:.2f} |")
+        lines.append(f"| `{m}` | {len(sub)} | {errs} | {truncated} | {rets} | {pt:,} | {ct:,} | ${cost:.4f} | {mlat:.2f} |")
     lines.append("")
     return "\n".join(lines)

@@ -65,6 +65,8 @@ class AnthropicProvider(B.Provider):
             "reasoning": "\n".join(thinking),
             "trace_channel": channel,
             "redacted_thinking_blocks": redacted,
+            "finish_reason": resp.get("stop_reason"),
+            "truncated": resp.get("stop_reason") == "max_tokens",
             "usage": resp.get("usage"),
         }
 

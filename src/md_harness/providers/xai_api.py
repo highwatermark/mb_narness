@@ -33,13 +33,16 @@ class XAIProvider(B.Provider):
         resp = await B.with_backoff(
             B._http, "POST", f"{self.base}/chat/completions", self._headers(), payload, log=log
         )
-        msg = resp["choices"][0]["message"]
+        choice = resp["choices"][0]
+        msg = choice["message"]
         text, tagged = split_think_tags(msg.get("content") or "")
         rc = "\n".join(part for part in (msg.get("reasoning_content") or msg.get("reasoning"), tagged) if part)
         return {
             "text": text,
             "reasoning": rc,
             "trace_channel": "visible_cot" if rc else "hidden_or_none",
+            "finish_reason": choice.get("finish_reason"),
+            "truncated": choice.get("finish_reason") == "length",
             "usage": resp.get("usage"),
         }
 

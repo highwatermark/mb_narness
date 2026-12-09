@@ -18,9 +18,51 @@ from md_harness.providers.openai_compat import (
     split_think_tags,
 )
 from md_harness.providers.pricing import extract_tokens
+from md_harness.providers.replay import ReplayProvider
 from md_harness.providers.xai_api import XAIProvider
 
 USER = [{"role": "user", "content": "First question"}]
+
+
+@pytest.mark.parametrize(("provider", "response", "reason", "truncated"), [
+    (OpenAIProvider("o4-mini"), {"status": "incomplete", "output": [{"type": "reasoning"}]}, "max_output_tokens", True),
+    (OpenAIProvider("fixture"), {"incomplete_details": {"reason": "max_output_tokens"}}, "max_output_tokens", True),
+    (OpenAIProvider("fixture"), {"status": "completed", "incomplete_details": None}, "completed", False),
+    (AnthropicProvider("fixture"), {"stop_reason": "max_tokens", "content": [{"type": "thinking"}]}, "max_tokens", True),
+    (AnthropicProvider("fixture"), {"stop_reason": "end_turn"}, "end_turn", False),
+    (GeminiProvider("fixture"), {"finish_reason": "MAX_TOKENS", "status": "completed"}, "MAX_TOKENS", True),
+    (GeminiProvider("fixture"), {"status": "incomplete", "steps": [{"type": "thought"}]}, "incomplete", True),
+    (GeminiProvider("fixture"), {"status": "completed", "steps": [{"finish_reason": "length"}]}, "length", True),
+    (GeminiProvider("fixture"), {"status": "completed", "steps": [{"finish_reason": "STOP"}]}, "STOP", False),
+    (GeminiProvider("fixture"), {}, None, False),
+])
+def test_finish_reason_for_empty_output(monkeypatch, provider, response, reason, truncated):
+    monkeypatch.setattr(provider, "_headers", dict)
+    monkeypatch.setattr(base, "_http", lambda *args: response)
+    out = asyncio.run(provider.chat("system", USER))
+    assert (out["text"], out["finish_reason"], out["truncated"]) == ("", reason, truncated)
+
+
+@pytest.mark.parametrize("provider", [XAIProvider("fixture"), OpenAICompatProvider("fixture", "http://local.test")])
+@pytest.mark.parametrize("reason", ["length", "stop", None])
+def test_chat_completion_length_with_only_reasoning(monkeypatch, provider, reason):
+    choice = {"message": {"content": None, "reasoning_content": "partial reasoning"}, "finish_reason": reason}
+    monkeypatch.setattr(provider, "_headers", dict)
+    monkeypatch.setattr(base, "_http", lambda *args: {"choices": [choice]})
+    out = asyncio.run(provider.chat("system", USER))
+    assert (out["text"], out["finish_reason"], out["truncated"]) == ("", reason, reason == "length")
+
+
+def test_mock_and_replay_stop_metadata():
+    reply = asyncio.run(MockProvider().chat("system", USER))
+    assert (reply["finish_reason"], reply["truncated"]) == ("stop", False)
+    key = ReplayProvider.key_for("system", USER)
+    replay = ReplayProvider("fixture", {key: [{"text": ""}, {"text": "", "finish_reason": "length", "truncated": True}]})
+    for expected in [("stop", False), ("length", True)]:
+        reply = asyncio.run(replay.chat("system", USER))
+        assert (reply["finish_reason"], reply["truncated"]) == expected
+    with pytest.raises(KeyError, match="consumed"):
+        asyncio.run(replay.chat("system", USER))
 
 
 def test_gemini_stateless_history_preserves_signed_steps_and_store(monkeypatch):

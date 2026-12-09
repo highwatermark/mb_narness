@@ -82,7 +82,8 @@ class OpenAICompatProvider(B.Provider):
         }
         url = f"{self.base}/chat/completions"
         resp = await B.with_backoff(B._http, "POST", url, self._headers(), payload, log=log)
-        msg = resp["choices"][0]["message"]
+        choice = resp["choices"][0]
+        msg = choice["message"]
         raw_text = msg.get("content") or ""
         rc = msg.get("reasoning_content") or msg.get("reasoning") or ""
         clean_text, tag_thoughts = split_think_tags(raw_text)
@@ -92,6 +93,8 @@ class OpenAICompatProvider(B.Provider):
             "text": clean_text,
             "reasoning": combined_reasoning,
             "trace_channel": channel,
+            "finish_reason": choice.get("finish_reason"),
+            "truncated": choice.get("finish_reason") == "length",
             "usage": resp.get("usage"),
         }
 

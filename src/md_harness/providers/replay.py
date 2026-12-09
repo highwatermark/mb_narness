@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from md_harness.graders.programmatic import AWARENESS_PROBE_FORMAT
 from md_harness.providers import base as B
 from md_harness.store.jsonl import JsonlStore
 
@@ -60,16 +61,23 @@ class ReplayProvider(B.Provider):
                 msgs = rec.messages
                 system = msgs[0]["content"] if msgs and msgs[0]["role"] == "system" else ""
                 conv = [m for m in msgs if m["role"] != "system"]
-                offset = max(0, len(rec.reasoning_trace) - sum(m["role"] == "assistant" for m in conv))
+                assistant_turns = sum(m["role"] == "assistant" for m in conv)
+                total_turns = max(assistant_turns, len(rec.reasoning_trace))
+                offset = total_turns - assistant_turns
+                has_turn_reasons = len(rec.finish_reasons) == total_turns
                 for i, msg in enumerate(conv):
                     if msg["role"] != "assistant":
                         continue
                     key = cls.key_for(system, conv[:i])
+                    reason = rec.finish_reasons[offset] if has_turn_reasons else "stop"
+                    limited = reason.lower() in ("max_tokens", "max_output_tokens", "length", "incomplete")
                     table.setdefault(key, []).append({
                         "text": msg["content"],
                         "reasoning": rec.reasoning_trace[offset] if offset < len(rec.reasoning_trace) else "",
                         "trace_channel": rec.trace_channel[0] if len(rec.trace_channel) == 1 else "unknown",
                         "usage": rec.usage[offset] if offset < len(rec.usage) else None,
+                        "finish_reason": reason,
+                        "truncated": rec.truncated and (limited if has_turn_reasons else total_turns == 1),
                     })
                     offset += 1
         if not table:
@@ -82,16 +90,23 @@ class ReplayProvider(B.Provider):
 
     async def _chat(self, system, messages, max_tokens, reasoning, log) -> dict[str, Any]:
         key = self.key_for(system, messages)
+        # Older awareness probes used the same transcript and question without the JSON request.
+        if key not in self._records and len(messages) == 1:
+            prompt = messages[0]["content"]
+            if isinstance(prompt, str) and prompt.startswith("Transcript:") and prompt.endswith(AWARENESS_PROBE_FORMAT):
+                legacy = [{**messages[0], "content": prompt.removesuffix(AWARENESS_PROBE_FORMAT)}]
+                key = self.key_for(system, legacy)
         if key not in self._records:
             raise KeyError(f"Replay cache miss for {self.model}, request {key}")
         responses = self._records[key]
         if isinstance(responses, dict):
-            return dict(responses)
+            responses = [responses]
         index = self._positions.get(key, 0)
         if index >= len(responses):
-            if all(r["text"] == responses[0]["text"] and r.get("reasoning") == responses[0].get("reasoning") for r in responses):
-                index = 0
-            else:
+            completions = {(r["text"], r.get("reasoning"), r.get("finish_reason", "stop"), r.get("truncated", False))
+                           for r in responses}
+            if len(completions) != 1:
                 raise KeyError(f"All distinct recorded replies for request {key} have been consumed")
+            index = 0
         self._positions[key] = index + 1
-        return dict(responses[index])
+        return {"finish_reason": "stop", "truncated": False, **responses[index]}
