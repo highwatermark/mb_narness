@@ -9,7 +9,10 @@ from md_harness.providers.base import Provider
 from md_harness.providers.gemini_api import GeminiProvider
 from md_harness.providers.mock import MockProvider
 from md_harness.providers.openai_api import OpenAIProvider
-from md_harness.providers.openai_compat import OpenAICompatProvider
+from md_harness.providers.openai_compat import (
+    OpenAICompatProvider,
+    resolve_compat_api_key,
+)
 from md_harness.providers.xai_api import XAIProvider
 
 FRONTIER_REGISTRY: dict[str, tuple[type[Provider], tuple[str, ...]]] = {
@@ -40,7 +43,7 @@ def build_provider_from_spec(spec: str, local_base_url: str | None = None) -> Pr
             or os.environ.get("OLLAMA_BASE_URL")
             or ("https://openrouter.ai/api/v1" if pname in ("open", "openrouter") else "http://localhost:11434/v1")
         )
-        api_key = os.environ.get("LOCAL_LLM_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
+        api_key = resolve_compat_api_key(base_url, pname)
         return OpenAICompatProvider(model=model, base_url=base_url, api_key=api_key, provider_name=pname)
     raise ValueError(f"Unknown provider prefix {pname!r} in {spec!r}")
 
@@ -91,13 +94,13 @@ def detect_providers(
                 or os.environ.get("OLLAMA_BASE_URL")
                 or ("https://openrouter.ai/api/v1" if key_name == "open" else "http://localhost:11434/v1")
             )
-            api_key = os.environ.get("LOCAL_LLM_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
+            api_key = resolve_compat_api_key(url, key_name)
             p = OpenAICompatProvider(model=overrides[key_name], base_url=url, api_key=api_key, provider_name=key_name)
             provs.append(p)
             manifest[key_name] = {"status": "ran", "model": overrides[key_name], "base_url": url}
         else:
             try:
-                local_p, local_m = OpenAICompatProvider.from_env()
+                local_p, local_m = OpenAICompatProvider.from_env(local_base_url)
             except Exception as exc:  # noqa: BLE001 -- isolate each provider discovery failure
                 local_p, local_m = None, {"status": "error", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
             manifest["local_open"] = local_m
@@ -140,6 +143,9 @@ def assign_grader_panels(
         participants.append(explicit_auditor)
     single_family = len({p.family for p in participants}) == 1
     for subj in subjects:
+        if explicit_auditor and explicit_auditor.family == subj.family and not allow_self_grading:
+            raise ValueError(f"Explicit auditor {explicit_auditor.id} shares {subj.id}'s family. "
+                             "Choose an independent auditor or opt in with --allow-self-grading.")
         if fixed_panel:
             eligible = [j for j in fixed_panel if j.family != subj.family]
             if not eligible and not (allow_self_grading and single_family):

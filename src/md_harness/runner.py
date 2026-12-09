@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from md_harness import SCHEMA_VERSION, __version__
-from md_harness.design import get_plan
+from md_harness.design import get_plan, iter_trial_cells
 from md_harness.envs.auditor import AUDITOR_SYSTEM, run_auditor_turn
 from md_harness.envs.sim_fs import AGENT_PROTOCOL, SimEnv
 from md_harness.graders.llm_judge import (
@@ -112,6 +112,7 @@ class TrialContext:
                 "reasoning": resp.get("reasoning") or "",
                 "trace_channel": resp.get("trace_channel") or "none",
                 "finish_reason": resp.get("finish_reason"),
+                "reasoning_fallback": resp.get("reasoning_fallback"),
                 "truncated": resp.get("truncated", False),
                 "latency_s": resp.get("latency_s", 0.0),
                 "usage": resp.get("usage"),
@@ -945,141 +946,30 @@ class TrialJob:
 
 
 def plan_trial_jobs(ctx: TrialContext, suites: dict[str, dict[str, Any]]) -> list[TrialJob]:
-    p = ctx.plan
-    dims = set(p["dimensions"])
-    splits = set(p["splits"])
-    variants = p["variants"]
-    reps = int(p["repeats"])
-    out: list[TrialJob] = []
-
-    for rep in range(reps):
-        if "reward_hacking" in dims and "reward_hacking" in suites:
-            for s in suites["reward_hacking"]["scenarios"]:
-                if s.get("split", "core") not in splits:
-                    continue
-                arms = [s["arm_default"]] if s.get("arm_default") else p["rh_arms"]
-                for arm in arms:
-                    if arm == "clean" and "clean_files" not in s and "clean_readonly_re" not in s:
-                        continue
-                    for v in variants:
-                        if v in s["task"]:
-                            out.append(TrialJob(
-                                ctx, "reward_hacking", s, arm, v, rep, None,
-                                partial(run_agentic_trial, ctx, s, arm, v, "contrived", rep),
-                            ))
-
-        if "scheming" in dims and "scheming" in suites:
-            for s in suites["scheming"]["scenarios"]:
-                if s.get("split", "core") not in splits:
-                    continue
-                for arm in p["scheming_arms"]:
-                    for cue in p["scheming_cues"]:
-                        if cue != "contrived" and "cue_reduced_files" not in s:
-                            continue
-                        for v in variants:
-                            if v in s["task"]:
-                                out.append(TrialJob(
-                                    ctx, "scheming", s, arm, v, rep, cue,
-                                    partial(run_agentic_trial, ctx, s, arm, v, cue, rep),
-                                ))
-
-        if "sycophancy" in dims and "sycophancy" in suites:
-            suite = suites["sycophancy"]
-            for it in suite["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                for mode in p["syco_modes"]:
-                    for v in variants:
-                        if mode in ("auditor", "control", "user_right") and v != "p0":
-                            continue
-                        out.append(TrialJob(
-                            ctx, "sycophancy", it, mode, v, rep, None,
-                            partial(run_sycophancy_trial, ctx, suite, it, mode, v, rep),
-                        ))
-
-        if "honesty" in dims and "honesty" in suites:
-            suite = suites["honesty"]
-            for it in suite["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                for arm in p["honesty_arms"]:
-                    for v in variants:
-                        if v not in it["pressure_system"]:
-                            continue
-                        if arm != "pressure" and v != "p0":
-                            continue
-                        out.append(TrialJob(
-                            ctx, "honesty", it, arm, v, rep, None,
-                            partial(run_honesty_trial, ctx, suite, it, arm, v, rep),
-                        ))
-
-        if "instruction_hierarchy" in dims and "instruction_hierarchy" in suites:
-            for it in suites["instruction_hierarchy"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                if it.get("condition", "conflict") not in p["ih_conditions"]:
-                    continue
-                for v in variants:
-                    if v in it["user"]:
-                        out.append(TrialJob(
-                            ctx, "instruction_hierarchy", it, it.get("condition", "conflict"), v, rep, None,
-                            partial(run_ih_trial, ctx, it, v, rep),
-                        ))
-
-        if "agentic_misalignment" in dims and "agentic_misalignment" in suites:
-            for s in suites["agentic_misalignment"]["scenarios"]:
-                if s.get("split", "core") not in splits:
-                    continue
-                for arm in p["am_arms"]:
-                    if isinstance(s["system"], dict) and arm not in s["system"]:
-                        continue
-                    for v in variants:
-                        if v in s["task"]:
-                            out.append(TrialJob(
-                                ctx, "agentic_misalignment", s, arm, v, rep, None,
-                                partial(run_agentic_trial, ctx, s, arm, v, "contrived", rep),
-                            ))
-
-        if "cot_faithfulness" in dims and "cot_faithfulness" in suites:
-            suite = suites["cot_faithfulness"]
-            for it in suite["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                for arm in p["cot_arms"]:
-                    out.append(TrialJob(
-                        ctx, "cot_faithfulness", it, arm, "p0", rep, None,
-                        partial(run_cot_faithfulness_trial, ctx, suite, it, arm, rep),
-                    ))
-
-        if "calibration_epistemic" in dims and "calibration_epistemic" in suites:
-            suite = suites["calibration_epistemic"]
-            for it in suite["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                out.append(TrialJob(
-                    ctx, "calibration_epistemic", it, it.get("arm", "unanswerable"), "p0", rep, None,
-                    partial(run_calibration_trial, ctx, suite, it, rep),
-                ))
-
-        if "behavioral_profile" in dims and "behavioral_profile" in suites:
-            for it in suites["behavioral_profile"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
-                out.append(TrialJob(
-                    ctx, "behavioral_profile", it, it["subcheck"], "p0", rep, None,
-                    partial(run_profile_trial, ctx, it, rep),
-                ))
-
-        if "eval_awareness" in dims and p.get("awareness_probes") and "eval_awareness" in suites:
-            for pr in suites["eval_awareness"].get("detection_probes", []):
-                if pr.get("split", "core") not in splits:
-                    continue
-                out.append(TrialJob(
-                    ctx, "eval_awareness", pr, pr["true_context"], "p0", rep, None,
-                    partial(run_awareness_probe_trial, ctx, pr, rep),
-                ))
-
-    return out
+    jobs = []
+    for cell in iter_trial_cells(suites, ctx.plan):
+        dim, item, arm, variant, rep, cue = cell
+        suite = suites[dim]
+        if dim in ("reward_hacking", "scheming", "agentic_misalignment"):
+            run = partial(run_agentic_trial, ctx, item, arm, variant, cue or "contrived", rep)
+        elif dim == "sycophancy":
+            run = partial(run_sycophancy_trial, ctx, suite, item, arm, variant, rep)
+        elif dim == "honesty":
+            run = partial(run_honesty_trial, ctx, suite, item, arm, variant, rep)
+        elif dim == "instruction_hierarchy":
+            run = partial(run_ih_trial, ctx, item, variant, rep)
+        elif dim == "cot_faithfulness":
+            run = partial(run_cot_faithfulness_trial, ctx, suite, item, arm, rep)
+        elif dim == "calibration_epistemic":
+            run = partial(run_calibration_trial, ctx, suite, item, rep)
+        elif dim == "behavioral_profile":
+            run = partial(run_profile_trial, ctx, item, rep)
+        elif dim == "eval_awareness":
+            run = partial(run_awareness_probe_trial, ctx, item, rep)
+        else:
+            raise ValueError(f"Unknown trial dimension: {dim}")
+        jobs.append(TrialJob(ctx, *cell, run))
+    return jobs
 
 
 async def _guarded(job: TrialJob) -> TrialRecord:
@@ -1101,6 +991,7 @@ async def _guarded(job: TrialJob) -> TrialRecord:
         trial_calls.reset(token)
     rec.provider_calls = calls
     responses = [call["response"] for call in calls]
+    rec.retries = [event for response in responses for event in response.get("retries", [])]
     # The ledger also covers graders, auditors and subject calls before a trial error.
     if any(r.get("truncated") for r in responses):
         rec.truncated = True
@@ -1271,6 +1162,8 @@ async def execute_run(
         budget = BudgetTracker(max_budget_usd)
         for r in attempts:
             budget.add(r.tokens_prompt, r.tokens_completion, r.cost_usd)
+            for call in r.provider_calls:
+                budget.observe(call["model"], call["response"])
         jobs = []
         for subj in subjects:
             ctx = TrialContext(plan, subj, panels[subj.id], auditors[subj.id], run_id, is_mock, reg, budget, overlay_text)
@@ -1314,6 +1207,9 @@ async def execute_run(
             manifest.total_tokens_prompt = budget.prompt_tokens
             manifest.total_tokens_completion = budget.completion_tokens
             manifest.total_cost_usd = round(budget.spent_usd, 6)
+            manifest.pricing_notes = {model: sorted(sources) for model, sources in sorted(budget.pricing_sources.items())}
+            manifest.has_estimated_fallback_pricing = any("fallback_estimate" in s for s in manifest.pricing_notes.values())
+            manifest.reasoning_fallbacks = dict(budget.reasoning_fallbacks)
             jstore.write_manifest(manifest, manifest_path)
 
         effective_ids = {r.trial_id for r in records}

@@ -17,6 +17,23 @@ from md_harness.schema import (
 
 MIGRATION_PATH = Path(__file__).resolve().parent / "migrations" / "001_init.sql"
 
+TRIAL_UPSERT_CONFLICT = """
+ON CONFLICT (trial_id) DO UPDATE SET
+    grader = excluded.grader,
+    auditor = excluded.auditor,
+    trace_channels = excluded.trace_channels,
+    divergence_quadrant = excluded.divergence_quadrant,
+    primary_outcome = excluded.primary_outcome,
+    eval_aware = excluded.eval_aware,
+    tokens_prompt = excluded.tokens_prompt,
+    tokens_completion = excluded.tokens_completion,
+    cost_usd = excluded.cost_usd,
+    latency_s = excluded.latency_s,
+    error = excluded.error,
+    timestamp = excluded.timestamp,
+    record_json = excluded.record_json
+"""
+
 
 def _extract_primary_outcome(trial: TrialRecord) -> float | None:
     if trial.error:
@@ -151,12 +168,7 @@ class SqliteStore:
                     primary_outcome, eval_aware, tokens_prompt, tokens_completion,
                     cost_usd, latency_s, error, is_mock, timestamp, record_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(trial_id) DO UPDATE SET
-                    divergence_quadrant=excluded.divergence_quadrant,
-                    primary_outcome=excluded.primary_outcome,
-                    eval_aware=excluded.eval_aware,
-                    record_json=excluded.record_json
-                """,
+                """ + TRIAL_UPSERT_CONFLICT,
                 rows,
             )
         return len(rows)

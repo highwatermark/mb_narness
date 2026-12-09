@@ -69,6 +69,8 @@ This document is the complete, file-and-line execution brief for finishing every
 
 ## Batch 2: Providers, Cost Accounting & Security (Findings 13–17)
 
+**Completed 8 December 2026.** [Verification results for Batches 2 and 3](STATUS_REPORT.md#batch-2-and-batch-3-verification-8-december-2026)
+
 ### Finding 13 (SECURITY — Priority 0) — OpenRouter key can leak to `LOCAL_LLM_BASE_URL`
 - **Where:** `src/md_harness/providers/openai_compat.py:110`, `src/md_harness/providers/detect.py:43,94`
 - **Problem:** `api_key = os.environ.get("LOCAL_LLM_API_KEY") or os.environ.get("OPENROUTER_API_KEY")` sends `OPENROUTER_API_KEY` as a Bearer token to ANY arbitrary `LOCAL_LLM_BASE_URL` / `OLLAMA_BASE_URL` / `--local-url` host!
@@ -110,6 +112,8 @@ This document is the complete, file-and-line execution brief for finishing every
 ---
 
 ## Batch 3: Remaining Review Items, Dev Setup, Honesty & Scorecard Regeneration (Findings 18–22, Items 4–6)
+
+**Completed offline 8 December 2026.** Live wire acceptance, hosted Neon and independent human adjudication remain pending. [Results and artifacts](STATUS_REPORT.md#batch-2-and-batch-3-verification-8-december-2026)
 
 ### Finding 18 — Partial blinding (audit queue & explicit auditor family check)
 - **Where:** `src/md_harness/graders/human_queue.py`, `src/md_harness/providers/detect.py`

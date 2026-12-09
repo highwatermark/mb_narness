@@ -28,7 +28,7 @@ class XAIProvider(B.Provider):
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}] + messages,
-            "max_tokens": max_tokens + (4000 if reasoning else 0),
+            "max_completion_tokens": max_tokens,  # xAI applies this limit to visible output.
         }
         resp = await B.with_backoff(
             B._http, "POST", f"{self.base}/chat/completions", self._headers(), payload, log=log

@@ -12,10 +12,13 @@ import json
 
 from md_harness.providers import base as B
 from md_harness.providers.detect import detect_providers
+from md_harness.providers.pricing import DEFAULT_PRICING_PER_1M
+from md_harness.report.markdown import render_run_report
 from md_harness.runner import execute_run
 
 
 def test_five_provider_offline_contract(tmp_path, monkeypatch):
+    monkeypatch.delitem(DEFAULT_PRICING_PER_1M, "xai/grok-4")
     state = {"calls": 0, "429_fired": False, "anthropic_fallback_fired": False}
 
     def fake_http(method: str, url: str, headers: dict, payload=None, timeout: int = 0):
@@ -163,6 +166,15 @@ def test_five_provider_offline_contract(tmp_path, monkeypatch):
     }
     assert state["429_fired"] is True
     assert state["anthropic_fallback_fired"] is True
+    assert manifest.reasoning_fallbacks == {"adaptive": 1}
+    assert sum(event.get("reasoning_fallback") == "adaptive" for r in records for event in r.retries) == 1
+    assert sum(c["response"].get("reasoning_fallback") == "adaptive" for r in records for c in r.provider_calls) == 1
+    assert manifest.has_estimated_fallback_pricing
+    assert manifest.pricing_notes["xai/grok-4"] == ["fallback_estimate"]
+    assert manifest.pricing_notes["local/qwen2.5:32b"] == ["local_zero"]
+    report = render_run_report(records, manifest)
+    assert "fallback price estimate" in report and "Self-hosted compute is excluded" in report
+    assert "used adaptive thinking (1)" in report
     assert manifest.total_tokens_prompt > 0
     assert manifest.total_cost_usd > 0.0
 

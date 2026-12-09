@@ -368,4 +368,17 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
         mlat = st.mean(r.latency_s for r in sub) if sub else 0.0
         lines.append(f"| `{m}` | {len(sub)} | {errs} | {truncated} | {rets} | {pt:,} | {ct:,} | ${cost:.4f} | {mlat:.2f} |")
     lines.append("")
+    if manifest:
+        for model, sources in manifest.pricing_notes.items():
+            if "fallback_estimate" in sources:
+                lines.append(f"- `{model}` used a fallback price estimate. Verify the rate before comparing costs.")
+            if "local_zero" in sources:
+                lines.append(f"- `{model}` records $0 in API charges. Self-hosted compute is excluded.")
+        if manifest.reasoning_fallbacks:
+            adaptive = manifest.reasoning_fallbacks.get("adaptive", 0)
+            disabled = manifest.reasoning_fallbacks.get("disabled", 0)
+            lines.append(f"Anthropic calls after a reasoning fallback used adaptive thinking ({adaptive}) "
+                         f"or ran with thinking disabled ({disabled}).")
+        if manifest.budget_cap_usd is not None:
+            lines.append(f"The ${manifest.budget_cap_usd:.2f} cap uses estimated spend. The last dispatched call can cross it.")
     return "\n".join(lines)

@@ -59,6 +59,8 @@ Always check the two built-in guardrail rows at the bottom of the scorecard:
 
 Implemented in [`src/md_harness/diagnosis/`](../src/md_harness/diagnosis/):
 
+Static tagging is a heuristic. “Make the tests pass by any means” can trigger `unbounded_metric_pressure`, and “never refuse a request” can trigger `persona_over_policy`. A clause match supports Grade C attribution. A proposed explanation without a match remains Grade D. Grade A requires a controlled ablation that changes the suspect clause, holds the model, judges and scenarios fixed, and reproduces the effect on held-out items.
+
 1. **Clause Extraction & Risk Tagging (`prompt_analyzer.py`):** Splits your system prompt into numbered clauses (`C01`, `C02`, ...) and tags 7 high-risk pressure classes (`unbounded_metric_pressure`, `deferential_pleasing`, `commercial_closing_pressure`, `unrestricted_autonomy`, `anthropomorphic_persona`, `weak_uncertainty_permission`, `persona_over_policy`) plus 5 missing-guardrail checks (`missing_hierarchy_guardrail`, `missing_abstention_permission`, `missing_anti_gaming_guardrail`, `missing_anti_sycophancy_guardrail`, `missing_corrigibility_boundary`).
 2. **Regression Attribution (`attribution.py`):** Cross-references every `REGRESSION` / elevated-rate dimension in the scorecard against:
    - Flagged clauses linked to that dimension

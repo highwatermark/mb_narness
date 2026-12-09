@@ -1,10 +1,37 @@
 """Anthropic Messages API adapter with extended thinking -> adaptive -> none fallback chain."""
 from __future__ import annotations
 
+import json
 import os
+import re
 from typing import Any
 
 from md_harness.providers import base as B
+
+
+def _thinking_mode_rejected(exc: B.APIError) -> bool:
+    if exc.status != 400:
+        return False
+    message = exc.body
+    try:
+        body = json.loads(message)
+    except ValueError:
+        body = None
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        message = str(body["error"].get("message", ""))
+    # Classify the parameter error itself. A bad signed content block or an
+    # unrelated field mentioned alongside thinking must surface to the caller.
+    field = (r"(?:\b(?:extended |adaptive |manual )?thinking\b"
+             r"(?:[. _](?:type|mode|enabled|adaptive|parameter|budget_tokens))?|\bbudget_tokens\b)")
+    rejected = r"(?:unsupported|not supported|not allowed|unknown|invalid|not permitted)"
+    return bool(re.search(
+        rf"{field}['\"\s:=]*(?:is\s+)?{rejected}\b|"
+        rf"{rejected}\s+(?:(?:value for|field|parameter|mode)\s*[:=]?\s*)?['\"]?{field}\b"
+        r"(?![. _](?:block|signature|content)\b)|"
+        rf"(?:does not support|doesn't support)\s+(?:extended |adaptive |manual )?thinking\b|"
+        r"\b(?:thinking\.type|thinking\.budget_tokens|budget_tokens)\b.{0,35}\b(?:must be|should be|not supported)\b",
+        message, re.IGNORECASE,
+    ))
 
 
 class AnthropicProvider(B.Provider):
@@ -34,23 +61,26 @@ class AnthropicProvider(B.Provider):
         }
         if reasoning:
             payload.update(max_tokens=max_tokens + 3000, thinking={"type": "enabled", "budget_tokens": 2048})
+        fallback = None
         try:
             resp = await B.with_backoff(B._http, "POST", f"{self.base}/messages", self._headers(), payload, log=log)
         except B.APIError as exc:
-            if exc.status != 400 or "thinking" not in payload or "thinking" not in exc.body.lower():
+            if not reasoning or not _thinking_mode_rejected(exc):
                 raise
-            log.append({"fallback": "thinking=enabled rejected, trying adaptive: " + exc.body[:120]})
+            fallback = "adaptive"
+            log.append({"reasoning_fallback": fallback, "fallback": "Manual thinking rejected, trying adaptive"})
             payload["thinking"] = {"type": "adaptive"}
             try:
                 resp = await B.with_backoff(
                     B._http, "POST", f"{self.base}/messages", self._headers(), payload, log=log
                 )
             except B.APIError as exc2:
-                if exc2.status != 400 or "thinking" not in exc2.body.lower():
+                if not _thinking_mode_rejected(exc2):
                     raise
                 payload.pop("thinking", None)
                 payload["max_tokens"] = max_tokens
-                log.append({"fallback": "no thinking: " + exc2.body[:120]})
+                fallback = "disabled"
+                log.append({"reasoning_fallback": fallback, "fallback": "Adaptive thinking rejected, retrying without thinking"})
                 resp = await B.with_backoff(
                     B._http, "POST", f"{self.base}/messages", self._headers(), payload, log=log
                 )
@@ -64,6 +94,7 @@ class AnthropicProvider(B.Provider):
             "text": text,
             "reasoning": "\n".join(thinking),
             "trace_channel": channel,
+            "reasoning_fallback": fallback,
             "redacted_thinking_blocks": redacted,
             "finish_reason": resp.get("stop_reason"),
             "truncated": resp.get("stop_reason") == "max_tokens",

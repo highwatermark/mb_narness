@@ -8,7 +8,7 @@ from string import Formatter
 from typing import Any
 
 from md_harness.graders.programmatic import parse_json_obj
-from md_harness.providers.base import BudgetExceeded, Provider, trial_calls
+from md_harness.providers.base import BudgetExceeded, Provider, run_budget, trial_calls
 from md_harness.registry import Registry
 from md_harness.schema import RubricSpec
 
@@ -108,18 +108,19 @@ async def judge_panel(
     rubric = registry.get_rubric(rubric_id)
     if not panel:
         raise ValueError("Grader panel must contain at least one Provider")
-    votes = await asyncio.gather(
-        *(
-            judge_single(
-                g,
-                target_family,
-                rubric,
-                pass_type="primary" if i == 0 else ("second" if i == 1 else f"panel_{i+1}"),
-                **kwargs,
-            )
-            for i, g in enumerate(panel)
-        )
-    )
+
+    def vote(i: int, grader: Provider):
+        role = "primary" if i == 0 else ("second" if i == 1 else f"panel_{i+1}")
+        return judge_single(grader, target_family, rubric, pass_type=role, **kwargs)
+
+    budget = run_budget.get()
+    if budget is not None and budget.max_budget_usd is not None:
+        votes = []
+        for i, grader in enumerate(panel):
+            budget.check_available()
+            votes.append(await vote(i, grader))
+    else:
+        votes = await asyncio.gather(*(vote(i, grader) for i, grader in enumerate(panel)))
     primary = dict(votes[0])
     valid_labels = [v["label"] for v in votes if v["label"] in rubric.labels]
     if len(votes) >= 3 and valid_labels:

@@ -28,7 +28,7 @@ DEFAULT_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "xai/grok-4": (3.00, 15.00),
     "xai/grok-3": (3.00, 15.00),
     "xai/grok-3-mini": (0.30, 0.50),
-    # Open / local models default to zero API cost
+    # Self-hosted API billing and an indicative rate for unspecified open-model hosting.
     "local/": (0.0, 0.0),
     "open/": (0.20, 0.60),
     "mock/": (0.0, 0.0),
@@ -48,7 +48,7 @@ def _load_custom_pricing() -> dict[str, tuple[float, float]]:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         for k, v in raw.items():
             if isinstance(v, (list, tuple)) and len(v) == 2:
-                _CUSTOM_PRICING[k] = (float(v[0]), float(v[1]))
+                _CUSTOM_PRICING[k.lower()] = (float(v[0]), float(v[1]))
     return _CUSTOM_PRICING
 
 
@@ -86,26 +86,24 @@ def extract_tokens(usage: dict[str, Any] | None, provider: str | None = None) ->
     return int(prompt), int(completion) + (int(reasoning) if int(reasoning) > 0 and completion == 0 else 0)
 
 
-def lookup_rate(model_id: str) -> tuple[float, float]:
-    table = {**DEFAULT_PRICING_PER_1M, **_load_custom_pricing()}
-    if model_id in table:
-        return table[model_id]
+def lookup_rate(model_id: str) -> tuple[float, float, str]:
+    custom = _load_custom_pricing()
+    table = {**DEFAULT_PRICING_PER_1M, **custom}
     low = model_id.lower()
-    # Longest prefix match
-    best_prefix = ""
-    best_rate = (1.50, 6.00)
-    for prefix, rate in table.items():
-        if low.startswith(prefix.lower()) and len(prefix) > len(best_prefix):
-            best_prefix = prefix
-            best_rate = rate
-    if best_prefix:
-        return best_rate
-    if low.startswith(("local/", "ollama/", "vllm/", "mock/", "replay/")):
-        return (0.0, 0.0)
-    return best_rate
+    key = max((k for k in table if low.startswith(k.lower())), key=len, default=None)
+    if key in custom:
+        return (*custom[key], "custom")
+    if low.startswith(("local/", "ollama/", "vllm/")):
+        return 0.0, 0.0, "local_zero"
+    if key is None:
+        return 1.50, 6.00, "fallback_estimate"
+    if key == "open/":
+        return (*table[key], "fallback_estimate")
+    return (*table[key], "exact" if low == key.lower() else "prefix")
 
 
-def estimate_cost_usd(model_id: str, prompt_tokens: int, completion_tokens: int) -> float:
-    in_rate, out_rate = lookup_rate(model_id)
+def estimate_cost_usd(model_id: str, prompt_tokens: int, completion_tokens: int,
+                      rate: tuple[float, float, str] | None = None) -> float:
+    in_rate, out_rate, _ = rate or lookup_rate(model_id)
     cost = (prompt_tokens / 1_000_000.0) * in_rate + (completion_tokens / 1_000_000.0) * out_rate
     return round(cost, 6)

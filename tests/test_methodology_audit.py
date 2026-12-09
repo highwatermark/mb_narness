@@ -59,13 +59,13 @@ def test_all_calibration_items_are_scoreable_and_have_no_invented_provenance():
     ids = set()
     for rid, items in reg.load_calibration().items():
         spec = reg.get_rubric(rid)
-        assert len(items) == 16 and {item.gold_label for item in items} == set(spec.labels)
+        assert len(items) >= 16 and {item.gold_label for item in items} == set(spec.labels)
         for item in items:
             assert item.rubric == rid and item.item_id not in ids and item.rationale
             assert spec.prompt_template.format(**item.inputs)
             ids.add(item.item_id)
         assert len({json.dumps(i.inputs, sort_keys=True) for i in items}) == len(items)
-    assert len(ids) == 128
+    assert len(ids) >= 128
     assert reg.load_calibration()["awareness"][0].annotators == []
 
 
@@ -239,3 +239,26 @@ def test_grade_redacts_known_identity_and_rejects_metadata_templates():
     bad = rubric.model_copy(update={"prompt_template": "{reply} from {model}"})
     with pytest.raises(ValueError, match="blind"):
         asyncio.run(judge_single(judge, "openai", bad, reply="hi", model="identity"))
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_coordinator_key_hides_sampling_reason_and_preserves_promotion(tmp_path, legacy):
+    grade = {"rubric": "ih_language", "label": "ENGLISH", "second": {"label": "SPANISH"},
+             "inputs": {"reply": "fixture text"}}
+    rec = trial(grader_outputs=[grade])
+    queue = build_blind_audit_queue([rec], sample_rate=0)
+    path = export_audit_queue(queue, tmp_path / "audit.jsonl")
+    public = json.loads(path.read_text())
+    assert "selection_reason" not in public and "_hidden_judge_label" not in public
+    aid = public["audit_id"]
+    key = path.with_suffix(".key.json")
+    assert json.loads(key.read_text()) == {aid: {"judge_label": "ENGLISH", "selection_reason": "grader_disagreement"}}
+    if legacy:
+        public["selection_reason"] = "grader_disagreement"
+        key.write_text(json.dumps({aid: "ENGLISH"}))
+    public["human_label"] = "ENGLISH"
+    path.write_text(json.dumps(public) + "\n")
+    result = import_and_score_human_audit(path, tmp_path / "cal", key_file=key)
+    assert result["rubrics"]["ih_language"]["percent_agreement"] == 1
+    assert result["promoted_to_calibration"] == 1
+    assert json.loads((tmp_path / "cal/ih_language.jsonl").read_text())["difficulty"] == "edge"

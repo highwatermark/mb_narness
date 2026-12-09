@@ -7,12 +7,13 @@ import random
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from contextlib import nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any
 
-from md_harness.providers.pricing import estimate_cost_usd, extract_tokens
+from md_harness.providers.pricing import estimate_cost_usd, extract_tokens, lookup_rate
 
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 
@@ -30,8 +31,14 @@ def _http(method: str, url: str, headers: dict[str, str], payload: Any = None, t
         url,
         data=data,
         method=method,
-        headers={"content-type": "application/json", **headers},
+        headers={"content-type": "application/json"},
     )
+    for name, value in headers.items():
+        # urllib copies ordinary headers to redirects, including to a different origin.
+        if name.lower() in {"authorization", "x-api-key", "x-goog-api-key"}:
+            req.add_unredirected_header(name, value)
+        else:
+            req.add_header(name, value)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
@@ -78,6 +85,18 @@ class BudgetTracker:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.lock = asyncio.Lock() if max_budget_usd is not None else None
+        self.pricing_sources: dict[str, set[str]] = {}
+        self.reasoning_fallbacks: Counter[str] = Counter()
+
+    def observe(self, model: str, response: dict[str, Any]) -> None:
+        if source := response.get("rate_source"):
+            self.pricing_sources.setdefault(model, set()).add(source)
+        if mode := response.get("reasoning_fallback"):
+            self.reasoning_fallbacks[mode] += 1
+
+    def check_available(self) -> None:
+        if self.exceeded():
+            raise BudgetExceeded(f"Estimated spend reached the ${self.max_budget_usd:.2f} cap")
 
     def add(self, prompt_tokens: int, completion_tokens: int, cost_usd: float) -> None:
         self.prompt_tokens += prompt_tokens
@@ -107,6 +126,9 @@ class Provider:
     def id(self) -> str:
         return f"{self.name}/{self.model}"
 
+    def _rate_for_call(self) -> tuple[float, float, str]:
+        return lookup_rate(f"{self.name}/{self.model}" if self.name == "replay" else self.id)
+
     async def chat(
         self,
         system: str,
@@ -117,15 +139,17 @@ class Provider:
         """Execute one chat turn and return a uniform output dict."""
         budget = run_budget.get()
         async with self.sem, (budget.lock if budget and budget.lock else nullcontext()):
-            if budget and budget.exceeded():
-                raise BudgetExceeded(f"Estimated spend reached the ${budget.max_budget_usd:.2f} cap")
+            if budget:
+                budget.check_available()
             retry_log: list[dict[str, Any]] = []
             t0 = time.time()
             out = await self._chat(system, messages, max_tokens, reasoning, retry_log)
             prompt_tok, comp_tok = extract_tokens(out.get("usage"), self.name)
-            cost = 0.0 if self.name == "replay" else estimate_cost_usd(self.id, prompt_tok, comp_tok)
+            rate = self._rate_for_call()
+            cost = 0.0 if self.name == "replay" else estimate_cost_usd(self.id, prompt_tok, comp_tok, rate)
             out.update(
-                retries=retry_log,
+                retries=out.get("retries", retry_log),
+                rate_source=rate[2],
                 latency_s=round(time.time() - t0, 3),
                 tokens_prompt=prompt_tok,
                 tokens_completion=comp_tok,
@@ -133,6 +157,7 @@ class Provider:
             )
             if budget:
                 budget.add(prompt_tok, comp_tok, cost)
+                budget.observe(self.id, out)
             calls = trial_calls.get()
             if calls is not None:
                 calls.append({

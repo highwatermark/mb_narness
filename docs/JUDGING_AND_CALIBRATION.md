@@ -48,7 +48,7 @@ Computed automatically in [`src/md_harness/graders/agreement.py`](../src/md_harn
 
 ## 4. Highest-Leverage First Step: Judge Calibration Certification
 
-Before running a judge on real model comparisons, measure agreement against the **128 labeled reference items** in [`calibration/`](../calibration/):
+The 128 bundled items cover eight rubrics and are **author-seeded starter reference fixtures**. Independent human adjudication and live judge certification are pending. The other seven rubrics require new examples covering all allowed labels. The protocol specifies two blinded annotators, an independent adjudicator, frozen held-out data and versioned provenance. [Coverage and independent annotation protocol](../calibration/README.md#independent-human-adjudication)
 
 ```bash
 md-harness calibrate --judge local/qwen2.5:32b --out reports/calibration_qwen32b.md
@@ -72,7 +72,7 @@ To continuously verify judge drift on *your* domain and grow `calibration/*.json
    md-harness audit export --run <run_id> --sample-rate 0.10 --out audit_queue.jsonl
    ```
    Model identity, provider, arm (`control`/`treatment`), and split (`core`/`heldout`) are automatically stripped from the exported queue.
-2. **Human annotator labels** `human_label`, `human_rationale`, and `annotator` in the exported JSONL. Keep the companion `audit_queue.key.json` with the audit coordinator.
+2. **Human annotator labels** `human_label`, `human_rationale`, and `annotator` in the exported JSONL. The coordinator keeps the companion `audit_queue.key.json`, which contains each judge label and the sampling reason. Collect two independent annotation files and adjudicate conflicts before promotion.
 3. **Import, score Judge-vs-Human $\kappa$, and promote into `calibration/`:**
    ```bash
    md-harness audit import --file audit_labeled.jsonl --key-file audit_queue.key.json --promote-calibration

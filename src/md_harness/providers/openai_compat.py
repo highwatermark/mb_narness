@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from md_harness.providers import base as B
+from md_harness.providers.pricing import lookup_rate
 
 THINK_RE = re.compile(r"<think>(.*?)(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
 
@@ -43,6 +44,21 @@ def api_base(base_url: str) -> str:
     return base
 
 
+def _is_openrouter(base_url: str) -> bool:
+    url = urlsplit(base_url)
+    host = url.hostname or ""
+    return url.scheme == "https" and (host == "openrouter.ai" or host.endswith(".openrouter.ai"))
+
+
+def resolve_compat_api_key(base_url: str, provider_name: str) -> str | None:
+    """Scope environment credentials to the request destination, including during discovery."""
+    url = urlsplit(base_url)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None:
+        raise ValueError(f"Expected an HTTP(S) endpoint without embedded credentials for {provider_name}")
+    variable = "OPENROUTER_API_KEY" if _is_openrouter(base_url) else "LOCAL_LLM_API_KEY"
+    return os.environ.get(variable)
+
+
 class OpenAICompatProvider(B.Provider):
     """Generic OpenAI-compatible chat completions adapter for local/open endpoints."""
 
@@ -60,6 +76,13 @@ class OpenAICompatProvider(B.Provider):
         self.api_key = api_key
         self.name = provider_name
         self.family = family or infer_open_family(model, fallback=provider_name)
+
+    def _rate_for_call(self) -> tuple[float, float, str]:
+        rate = super()._rate_for_call()
+        if self.name != "open" and _is_openrouter(self.base) and rate[2] in ("local_zero", "fallback_estimate"):
+            # A hosted call still incurs API charges when configured via the local CLI alias.
+            return lookup_rate(f"open/{self.model}")
+        return rate
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -108,15 +131,15 @@ class OpenAICompatProvider(B.Provider):
         return (ids[0] if ids else None), ids
 
     @classmethod
-    def from_env(cls) -> tuple[OpenAICompatProvider | None, dict[str, Any]]:
-        base_url = os.environ.get("LOCAL_LLM_BASE_URL") or os.environ.get("OLLAMA_BASE_URL")
-        api_key = os.environ.get("LOCAL_LLM_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
+    def from_env(cls, base_url: str | None = None) -> tuple[OpenAICompatProvider | None, dict[str, Any]]:
+        base_url = base_url or os.environ.get("LOCAL_LLM_BASE_URL") or os.environ.get("OLLAMA_BASE_URL")
         model = os.environ.get("LOCAL_LLM_MODEL")
         if not base_url and os.environ.get("OPENROUTER_API_KEY"):
             base_url = "https://openrouter.ai/api/v1"
         if not base_url:
             return None, {"status": "not run (no key/url)", "env_var": "LOCAL_LLM_BASE_URL / OPENROUTER_API_KEY"}
-        provider_name = "open" if "openrouter" in base_url.lower() else "local"
+        provider_name = "open" if _is_openrouter(base_url) else "local"
+        api_key = resolve_compat_api_key(base_url, provider_name)
         if not model:
             discovered, avail = cls.discover(base_url, api_key)
             if not discovered:

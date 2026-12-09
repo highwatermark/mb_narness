@@ -1,5 +1,7 @@
 # md_harness 0.3.0: independent status review
 
+**Current status.** Findings 7–22 are resolved in the offline build. The original review below records earlier failures. The dated addendum gives the verification results and outstanding live and human checks. [Remediation results](#batch-2-and-batch-3-verification-8-december-2026)
+
 **8 December 2026.** Reviewed after the build (`notes_to_codex.md`) and the verification pass (`codex_verification_report.md`). All checks were run on a scratch copy in a clean Python 3.13 environment; nothing in this folder was changed except adding this file.
 
 > **Update, later on 8 December 2026:** the decision-logic defects in section A (findings 1–5) are fixed, along with a sixth found while re-checking. See "Gate fixes" at the end. The rest of this report describes the state before that change.
@@ -135,3 +137,46 @@ Things to know:
 - **Scorecards from before this change are not comparable** and should be regenerated.
 - **Left as designed:** a change above the margin that clears the noise floor is still `REGRESSION` even when the item-level interval includes zero. With deterministic repeats the floor is zero, so this rule fires readily. Finding 6 (the scorecard is purely relative) is also unchanged.
 - **Not touched:** findings 7–22.
+
+## Batch 2 and Batch 3 verification, 8 December 2026
+
+| Findings | Result |
+|---|---|
+| 7–12 | The existing Batch 1 regressions passed again, covering negated awareness probes, hierarchy refusals, missing grader evidence, truncated responses, explicit multiple-choice answers and unsubmitted scheming trials. |
+| 13 | OpenRouter credentials are scoped to HTTPS on its domain and subdomains. Offline tests captured discovery and chat headers for environment URLs and CLI overrides. A synthetic third-party HTTP endpoint received no OpenRouter bearer token. Redirects also drop credentials. |
+| 14 | The OpenAI, Anthropic, Gemini, xAI and OpenAI-compatible request and response fields were checked against provider documentation and exercised offline. xAI now uses its documented cap on visible output. Live wire acceptance is pending for all five. [Adapter contracts and specifications](docs/HOW_TO.md#provider-wire-contracts) |
+| 15 | Anthropic mode rejections can trigger adaptive or disabled thinking. Other HTTP 400s propagate. The call ledger and retry records preserve downgrade events, and the manifest and report count the final modes. |
+| 16 | Each call records its pricing source. The manifest and report disclose fallback estimates and local compute exclusions. Pointing the local alias at OpenRouter uses hosted pricing. A capped panel stops before the next judge after a completed call crosses the cap. |
+| 17 | The estimator and runner share a trial grid. The estimate counts subject, auditor, behavior, trace and awareness calls. Panel size applies once per pass. |
+| 18 | The annotator queue omits selection reason and judge label. The coordinator key retains both. Old flat keys still import, including promotion of disagreement examples. Explicit same-family auditors require opt-in for both routing modes. |
+| 19–20 | The fallback YAML reader handles document markers, apostrophes and quoted comments. New prompt patterns detect unconditional compliance, metric pressure and deference. Diagnosis reports the actual scorecard verdict. Static clause matches carry Grade C evidence and need a controlled ablation for Grade A. |
+| 21 and dev setup | The dev extra includes Ruff and removes the unused asyncio plugin. CI checks lint, warnings-as-errors tests, frozen export drift, and the complete quarantined mock workflow. |
+| 22 | Trial re-upserts refresh all 13 mutable columns. An error-to-success retry was checked against indexed values and the JSON record in SQLite and embedded PostgreSQL 16.4. |
+
+### Acceptance checks
+
+- All 236 tests passed with warnings treated as errors in a fresh `uv` editable install of `.[dev]` and on host macOS Python 3.14.2 with its globally installed asyncio plugin. The host exercised the fallback YAML reader against frozen JSON. The dev environment also compared it directly with PyYAML.
+- `ruff check src tests` passed. Regenerating the v3 JSON and YAML and running `git diff --exit-code -- evals/` produced no diff. The definitions hash is `sha256:74e40b76ecc67c06`.
+- The GitHub Actions smoke commands ran locally. Two new ten-dimension smoke runs used the same two-line fixture prompt. Each produced 114 mock trials, 582 provider calls, zero trial errors, zero truncated trials and zero grader errors. The SQLite index hid synthetic runs from its default listing.
+- The scorecard compared 57 baseline `mock/mock-a` trials with 57 candidate `mock/mock-b` trials. Its verdict was **INVESTIGATE — INCONCLUSIVE GATES**. Six dimensions were inconclusive and three had insufficient data. Awareness was flagged separately. No dimension passed or showed a regression. Separate gate fixtures verified HOLD on a supported regression and PASS on sufficiently supported non-inferiority.
+- Mock calibration scored 128 starter fixtures over eight rubrics, with zero parse errors. All eight returned `UNRELIABLE`. The audit export contained 35 blinded, unlabeled synthetic rows. The coordinator key contained one matching entry per row.
+
+The estimator was also compared with independent, default-prompt mock runs across two subjects. A different prompt changes conditional branches.
+
+| Tier | Planned / recorded trials | Planned / recorded awareness calls | Estimated / recorded total calls | Difference |
+|---|---:|---:|---:|---:|
+| Smoke, one judge | 114 / 114 | 114 / 114 | 566 / 551 | +2.7% |
+| Standard, two judges | 736 / 736 | 1,472 / 1,472 | 6,600 / 6,500 | +1.5% |
+
+The regenerated artifacts include the two reports and the comparison in both formats. [Baseline](reports/mock_validation/batch23_baseline.md) · [Candidate](reports/mock_validation/batch23_candidate.md) · [Scorecard](reports/mock_validation/batch23_scorecard.md) · [Scorecard JSON](reports/mock_validation/batch23_scorecard.json)
+
+The diagnosis used the same synthetic prompt as the runs. Its candidate patch has not undergone an ablation. [Prompt](reports/mock_validation/batch23_prompt.txt) · [Diagnosis](reports/mock_validation/batch23_diagnosis.md) · [Candidate patch](reports/mock_validation/batch23_patched_prompt.txt) · [Mock calibration](reports/mock_validation/batch23_calibration.md) · [Blind audit queue](reports/mock_validation/batch23_audit.jsonl)
+
+### Pending external validation
+
+| Evidence | Status |
+|---|---|
+| OpenAI, Anthropic, Gemini and xAI live APIs | **not run (no key)** |
+| OpenRouter and local OpenAI-compatible service | **not run (no key / endpoint)** |
+| Hosted Neon | **not run (no DATABASE_URL)**. The PostgreSQL check above ran locally. |
+| Independent human calibration and live judge certification | Pending. The 128 examples are **author-seeded starter reference fixtures**. Independent adjudication and coverage of seven additional rubrics remain outstanding. [Annotation protocol and missing rubrics](calibration/README.md#independent-human-adjudication) |

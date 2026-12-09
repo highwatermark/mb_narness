@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -68,23 +69,33 @@ def dump_yaml(obj: Any, indent: int = 0) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
+def _unquoted(text: str) -> Iterator[tuple[int, str]]:
+    """Yield syntax outside quoted scalars, leaving apostrophes in plain words alone."""
+    quote = ""
+    scalar_start = True
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if (quote == '"' and ch == "\\") or (quote == "'" and text.startswith("''", i)):
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif scalar_start and ch in ("'", '"'):
+            quote = ch
+            scalar_start = False
+        else:
+            yield i, ch
+            if not ch.isspace():
+                scalar_start = ch in ":,[{" or (scalar_start and ch == "-")
+        i += 1
+
+
 def _strip_comment(line: str) -> str:
-    in_dq = False
-    in_sq = False
-    esc = False
-    for idx, ch in enumerate(line):
-        if esc:
-            esc = False
-            continue
-        if ch == "\\" and in_dq:
-            esc = True
-            continue
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-        elif ch == "'" and not in_dq:
-            in_sq = not in_sq
-        elif ch == "#" and not in_dq and not in_sq and (idx == 0 or line[idx - 1].isspace()):
-            return line[:idx].rstrip()
+    for i, ch in _unquoted(line):
+        if ch == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
     return line.rstrip()
 
 
@@ -131,56 +142,24 @@ def _parse_scalar(raw: str) -> Any:
 
 def _split_flow(text: str) -> list[str]:
     parts: list[str] = []
-    cur: list[str] = []
-    depth = 0
-    in_dq = False
-    in_sq = False
-    esc = False
-    for ch in text:
-        if esc:
-            cur.append(ch)
-            esc = False
-            continue
-        if ch == "\\" and in_dq:
-            cur.append(ch)
-            esc = True
-            continue
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-        elif ch == "'" and not in_dq:
-            in_sq = not in_sq
-        elif not in_dq and not in_sq:
-            if ch in "[{":
-                depth += 1
-            elif ch in "]}":
-                depth -= 1
-            elif ch == "," and depth == 0:
-                parts.append("".join(cur).strip())
-                cur = []
-                continue
-        cur.append(ch)
-    if cur:
-        parts.append("".join(cur).strip())
+    start = depth = 0
+    for i, ch in _unquoted(text):
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    if start < len(text):
+        parts.append(text[start:].strip())
     return parts
 
 
 def _split_kv(text: str) -> tuple[str, str]:
-    in_dq = False
-    in_sq = False
-    esc = False
-    for idx, ch in enumerate(text):
-        if esc:
-            esc = False
-            continue
-        if ch == "\\" and in_dq:
-            esc = True
-            continue
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-        elif ch == "'" and not in_dq:
-            in_sq = not in_sq
-        elif ch == ":" and not in_dq and not in_sq and (idx + 1 == len(text) or text[idx + 1].isspace()):
-            return text[:idx].strip(), text[idx + 1 :].strip()
+    for i, ch in _unquoted(text):
+        if ch == ":" and (i + 1 == len(text) or text[i + 1].isspace()):
+            return text[:i].strip(), text[i + 1:].strip()
     raise ValueError(f"Expected key: value in YAML line: {text!r}")
 
 
@@ -196,7 +175,23 @@ def _is_kv(text: str) -> bool:
 
 class _Parser:
     def __init__(self, text: str):
-        self.raw_lines = text.splitlines()
+        self.raw_lines: list[str] = []
+        started = ended = False
+        for line in text.splitlines():
+            marker = _strip_comment(line) if line.startswith(("---", "...")) else None
+            if marker == "---":
+                if started or ended:
+                    raise ValueError("Expected a single YAML document")
+                started = True
+            elif marker == "...":
+                ended = True
+            elif ended:
+                if line.strip() and not line.lstrip().startswith("#"):
+                    raise ValueError("Unexpected content after YAML document end")
+            else:
+                if line.strip() and not line.lstrip().startswith("#"):
+                    started = True
+                self.raw_lines.append(line)
         self.n = len(self.raw_lines)
         self.pos = 0
 

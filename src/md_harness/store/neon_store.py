@@ -17,7 +17,11 @@ from md_harness.schema import (
     TrialRecord,
     now_iso,
 )
-from md_harness.store.sqlite_store import MIGRATION_PATH, _extract_primary_outcome
+from md_harness.store.sqlite_store import (
+    MIGRATION_PATH,
+    TRIAL_UPSERT_CONFLICT,
+    _extract_primary_outcome,
+)
 
 
 class NeonStore:
@@ -107,12 +111,7 @@ class NeonStore:
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
         )
-        ON CONFLICT (trial_id) DO UPDATE SET
-            divergence_quadrant = EXCLUDED.divergence_quadrant,
-            primary_outcome = EXCLUDED.primary_outcome,
-            eval_aware = EXCLUDED.eval_aware,
-            record_json = EXCLUDED.record_json
-        """
+        """ + TRIAL_UPSERT_CONFLICT
         rows = []
         for t in trials:
             aw = (t.scores or {}).get("eval_awareness") or {}

@@ -121,7 +121,8 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     reg = Registry()
     dims = [d.strip() for d in args.dims.split(",") if d.strip()] if args.dims else None
     plan = get_plan(args.tier, repeats=args.repeats, dims=dims)
-    est = estimate_plan_calls(reg.load_suites(), plan, n_judges=args.judges)
+    judges = args.judges if args.judges is not None else (2 if plan["dual_grader"] else 1)
+    est = estimate_plan_calls(reg.load_suites(), plan, n_judges=judges)
     print(json.dumps({"tier": args.tier, "repeats": plan["repeats"], "dimensions": plan["dimensions"], **est}, indent=2))
     return 0
 
@@ -362,7 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_est.add_argument("--tier", choices=["v1", "v2", "smoke", "standard", "deep"], default="standard")
     p_est.add_argument("--repeats", type=int)
     p_est.add_argument("--dims")
-    p_est.add_argument("--judges", type=int, default=2)
+    p_est.add_argument("--judges", type=int, help="Effective panel size (defaults to the tier's panel)")
     p_est.set_defaults(func=_cmd_estimate)
 
     # calibrate

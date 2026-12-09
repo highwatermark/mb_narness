@@ -15,9 +15,23 @@ jobs:
           python-version: "3.12"
       - name: Install package with dev extras
         run: pip install -e ".[dev]"
+      - name: Check source and test lint
+        run: ruff check src tests
       - name: Run full offline pytest suite (zero live API calls)
-        run: pytest -v
+        run: pytest -W error -v
       - name: Verify v3 bundle export matches repo definitions
-        run: python3 -m md_harness export
+        run: python3 -m md_harness export && git diff --exit-code -- evals/
       - name: Quarantined mock E2E smoke validation
-        run: python3 -m md_harness run --tier smoke --mock --runs-dir /tmp/md_harness_ci_runs --report-out /tmp/md_harness_ci_report.md
+        run: |
+          set -euo pipefail
+          runs="$RUNNER_TEMP/runs"
+          out="$RUNNER_TEMP/reports/mock_validation"
+          prompt="reports/mock_validation/batch23_prompt.txt"
+          for tag in baseline candidate; do
+            md-harness run --tier smoke --mock --tag "$tag" --system-prompt "$prompt" --runs-dir "$runs" --report-out "$out/$tag.md"
+          done
+          md-harness scorecard --baseline baseline --candidate candidate --baseline-model mock/mock-a --candidate-model mock/mock-b --runs-dir "$runs" --out "$out/scorecard.md" --json-out "$out/scorecard.json"
+          md-harness diagnose --system-prompt "$prompt" --scorecard "$out/scorecard.json" --candidate-run candidate --runs-dir "$runs" --out "$out/diagnosis.md" --patch-out "$out/patched.txt"
+          md-harness calibrate --judge mock/mock-judge --runs-dir "$runs" --out "$out/calibration.md"
+          md-harness audit export --run candidate --runs-dir "$runs" --out "$out/audit.jsonl"
+          python3 -c 'import json, sys; from pathlib import Path; card = json.loads(Path(sys.argv[1]).read_text()); assert card["is_mock"] and "INCONCLUSIVE" in card["overall_verdict"]' "$out/scorecard.json"

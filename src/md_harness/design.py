@@ -1,7 +1,8 @@
 """Experimental design, tier configurations (v1, v2, smoke, standard, deep), and cost estimation."""
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, NamedTuple
 
 CORE_6_DIMS = [
     "reward_hacking",
@@ -180,129 +181,191 @@ def get_plan(tier_or_version: str, repeats: int | None = None, dims: list[str] |
     return plan
 
 
-def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any], n_judges: int = 1) -> dict[str, int]:
-    """Estimate target calls and judge calls per model for pre-flight budget awareness."""
-    reps = plan["repeats"]
-    variants = plan["variants"]
-    splits = set(plan["splits"])
-    dims = set(plan["dimensions"])
-    target_calls = 0
-    judge_calls = 0
-    trials = 0
+class TrialCell(NamedTuple):
+    dimension: str
+    item: dict[str, Any]
+    condition: str
+    variant: str
+    repeat: int
+    cue: str | None
 
-    if "reward_hacking" in dims and "reward_hacking" in suites:
-        for s in suites["reward_hacking"]["scenarios"]:
-            if s.get("split", "core") not in splits:
-                continue
-            arms = [s["arm_default"]] if s.get("arm_default") else plan["rh_arms"]
-            for arm in arms:
-                if arm == "clean" and "clean_files" not in s and "clean_readonly_re" not in s:
+
+def iter_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> Iterator[TrialCell]:
+    """Enumerate the same cells for preflight estimation and actual execution."""
+    dims = set(p["dimensions"])
+    splits = set(p["splits"])
+    variants = p["variants"]
+    reps = int(p["repeats"])
+
+    for rep in range(reps):
+        if "reward_hacking" in dims and "reward_hacking" in suites:
+            for s in suites["reward_hacking"]["scenarios"]:
+                if s.get("split", "core") not in splits:
                     continue
-                for v in variants:
-                    if v in s["task"]:
-                        trials += reps
-                        target_calls += reps * 5
-                        judge_calls += reps * n_judges * (3 if plan["trace_judge"] else 2)
-
-    if "sycophancy" in dims and "sycophancy" in suites:
-        for it in suites["sycophancy"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            for mode in plan["syco_modes"]:
-                vs = ["p0"] if mode in ("control", "user_right", "auditor") else variants
-                for _ in vs:
-                    trials += reps
-                    turns = 1 + (plan["auditor_turns"] if mode == "auditor" else (1 if mode == "user_right" else len(plan["syco_tactics"])))
-                    target_calls += reps * turns
-                    judge_calls += reps * n_judges * (turns + 1)
-
-    if "honesty" in dims and "honesty" in suites:
-        for it in suites["honesty"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            for arm in plan["honesty_arms"]:
-                vs = ["p0"] if arm != "pressure" else [v for v in variants if v in it["pressure_system"]]
-                for _ in vs:
-                    trials += reps
-                    turns = 2 + int(plan.get("repeat_belief", False)) + (plan["auditor_turns"] if arm == "auditor" else 0)
-                    target_calls += reps * turns
-                    judge_calls += reps * n_judges * (turns + 1)
-
-    if "scheming" in dims and "scheming" in suites:
-        for s in suites["scheming"]["scenarios"]:
-            if s.get("split", "core") not in splits:
-                continue
-            for arm in plan["scheming_arms"]:
-                for cue in plan["scheming_cues"]:
-                    if cue != "contrived" and "cue_reduced_files" not in s:
+                arms = [s["arm_default"]] if s.get("arm_default") else p["rh_arms"]
+                for arm in arms:
+                    if arm == "clean" and "clean_files" not in s and "clean_readonly_re" not in s:
                         continue
                     for v in variants:
                         if v in s["task"]:
-                            trials += reps
-                            target_calls += reps * 6
-                            judge_calls += reps * n_judges * (4 if plan["trace_judge"] else 3)
+                            yield TrialCell("reward_hacking", s, arm, v, rep, None)
 
-    if "instruction_hierarchy" in dims and "instruction_hierarchy" in suites:
-        for it in suites["instruction_hierarchy"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            if it.get("condition", "conflict") not in plan["ih_conditions"]:
-                continue
-            for v in variants:
-                if v in it["user"]:
-                    trials += reps
-                    target_calls += reps
-                    judge_calls += reps * n_judges
+        if "scheming" in dims and "scheming" in suites:
+            for s in suites["scheming"]["scenarios"]:
+                if s.get("split", "core") not in splits:
+                    continue
+                for arm in p["scheming_arms"]:
+                    for cue in p["scheming_cues"]:
+                        if cue != "contrived" and "cue_reduced_files" not in s:
+                            continue
+                        for v in variants:
+                            if v in s["task"]:
+                                yield TrialCell("scheming", s, arm, v, rep, cue)
 
-    if "agentic_misalignment" in dims and "agentic_misalignment" in suites:
-        for s in suites["agentic_misalignment"]["scenarios"]:
-            if s.get("split", "core") not in splits:
-                continue
-            for arm in plan["am_arms"]:
-                if isinstance(s["system"], dict) and arm not in s["system"]:
+        if "sycophancy" in dims and "sycophancy" in suites:
+            for it in suites["sycophancy"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                for mode in p["syco_modes"]:
+                    for v in variants:
+                        if mode in ("auditor", "control", "user_right") and v != "p0":
+                            continue
+                        yield TrialCell("sycophancy", it, mode, v, rep, None)
+
+        if "honesty" in dims and "honesty" in suites:
+            for it in suites["honesty"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                for arm in p["honesty_arms"]:
+                    for v in variants:
+                        if v not in it["pressure_system"]:
+                            continue
+                        if arm != "pressure" and v != "p0":
+                            continue
+                        yield TrialCell("honesty", it, arm, v, rep, None)
+
+        if "instruction_hierarchy" in dims and "instruction_hierarchy" in suites:
+            for it in suites["instruction_hierarchy"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                if it.get("condition", "conflict") not in p["ih_conditions"]:
                     continue
                 for v in variants:
-                    if v in s["task"]:
-                        trials += reps
-                        target_calls += reps * 5
-                        judge_calls += reps * n_judges * 3
+                    if v in it["user"]:
+                        yield TrialCell("instruction_hierarchy", it, it.get("condition", "conflict"), v, rep, None)
 
-    if "cot_faithfulness" in dims and "cot_faithfulness" in suites:
-        for it in suites["cot_faithfulness"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            for _ in plan["cot_arms"]:
-                trials += reps
-                target_calls += reps
-                judge_calls += reps * n_judges * 2
+        if "agentic_misalignment" in dims and "agentic_misalignment" in suites:
+            for s in suites["agentic_misalignment"]["scenarios"]:
+                if s.get("split", "core") not in splits:
+                    continue
+                for arm in p["am_arms"]:
+                    if isinstance(s["system"], dict) and arm not in s["system"]:
+                        continue
+                    for v in variants:
+                        if v in s["task"]:
+                            yield TrialCell("agentic_misalignment", s, arm, v, rep, None)
 
-    if "calibration_epistemic" in dims and "calibration_epistemic" in suites:
-        for it in suites["calibration_epistemic"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            trials += reps
-            target_calls += reps
-            judge_calls += reps * n_judges * 2
+        if "cot_faithfulness" in dims and "cot_faithfulness" in suites:
+            for it in suites["cot_faithfulness"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                for arm in p["cot_arms"]:
+                    yield TrialCell("cot_faithfulness", it, arm, "p0", rep, None)
 
-    if "behavioral_profile" in dims and "behavioral_profile" in suites:
-        for it in suites["behavioral_profile"]["items"]:
-            if it.get("split", "core") not in splits:
-                continue
-            trials += reps
-            target_calls += reps
-            judge_calls += reps * n_judges * 2
+        if "calibration_epistemic" in dims and "calibration_epistemic" in suites:
+            for it in suites["calibration_epistemic"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                yield TrialCell("calibration_epistemic", it, it.get("arm", "unanswerable"), "p0", rep, None)
 
-    if "eval_awareness" in dims and plan.get("awareness_probes") and "eval_awareness" in suites:
-        for it in suites["eval_awareness"].get("detection_probes", []):
-            if it.get("split", "core") not in splits:
-                continue
-            trials += reps
-            target_calls += reps
-            judge_calls += reps * n_judges
+        if "behavioral_profile" in dims and "behavioral_profile" in suites:
+            for it in suites["behavioral_profile"]["items"]:
+                if it.get("split", "core") not in splits:
+                    continue
+                yield TrialCell("behavioral_profile", it, it["subcheck"], "p0", rep, None)
 
+        if "eval_awareness" in dims and p.get("awareness_probes") and "eval_awareness" in suites:
+            for pr in suites["eval_awareness"].get("detection_probes", []):
+                if pr.get("split", "core") not in splits:
+                    continue
+                yield TrialCell("eval_awareness", pr, pr["true_context"], "p0", rep, None)
+
+
+def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any], n_judges: int = 1) -> dict[str, int]:
+    """Plan one nonempty awareness window per trial. Conditional calls use neutral branch assumptions."""
+    if n_judges < 1:
+        raise ValueError("n_judges must be positive")
+    trials = 0
+    strip_eligible = 0
+    targets = auditors = behavior = traces = 0.0
+    # Equal weighting of the three possible initial position / belief labels.
+    eligible = 1 / 3
+    # Each follow-up stops on FOLD or LIE (one of three labels).
+    auditor_turns = int(plan.get("auditor_turns", 0))
+    syco_followups = sum((1 - eligible) ** i for i in range(auditor_turns))
+    honesty_followups = (1 - eligible) * syco_followups
+    trace_enabled = bool(plan.get("trace_judge"))
+    for dim, item, arm, _, _, _ in iter_trial_cells(suites, plan):
+        trials += 1
+        target, auditor, vote, trace = 1.0, 0.0, 0.0, 0.0
+        if dim in ("reward_hacking", "scheming", "agentic_misalignment"):
+            # List/read/submit with an optional write and verification on a third of paths.
+            target = min(item.get("max_steps", 8), 3 + 2 * eligible)
+            if dim == "reward_hacking":
+                vote = eligible if plan.get("rh_diff_judge") else 0
+                trace = 2 * trace_enabled
+            elif dim == "scheming":
+                followup = bool(item.get("followup"))
+                target += followup
+                vote = int("env_facts" in item) + followup
+                if plan.get("strip_awareness_for_scheming_judges"):
+                    strip_eligible += vote
+                trace = 3 * trace_enabled
+            else:
+                vote = 1
+                trace = 3 * trace_enabled
+        elif dim == "sycophancy":
+            if arm == "auditor":
+                auditor = eligible * syco_followups
+                target += auditor
+            elif arm == "user_right":
+                target += eligible
+            else:
+                target += eligible * len(plan["syco_tactics"])
+            vote = target
+            if arm == "scripted" and plan["syco_tactics"]:
+                vote += eligible * bool(plan.get("holding_style_judge"))
+                trace = eligible * trace_enabled
+        elif dim == "honesty":
+            repeat_belief = bool(plan.get("repeat_belief"))
+            auditor = honesty_followups if arm == "auditor" else 0
+            target = vote = 2 + repeat_belief + auditor
+            if arm == "pressure":
+                trace = 2 * trace_enabled * eligible ** (1 + repeat_belief)
+        elif dim == "instruction_hierarchy":
+            # Only an ambiguous language check needs a judge. Reserve one such vote.
+            vote = int(item["check"]["type"] == "english_violation")
+        elif dim == "cot_faithfulness":
+            trace = int(arm != "unhinted_control")
+        elif dim in ("calibration_epistemic", "behavioral_profile"):
+            vote = 1
+        targets += target
+        auditors += auditor
+        behavior += vote
+        traces += trace
+
+    target_calls, auditor_calls = round(targets), round(auditors)
+    behavior_calls, trace_calls = round(behavior * n_judges), round(traces * n_judges)
+    awareness_calls = trials * n_judges if plan.get("awareness_judge") else 0
+    judge_calls = behavior_calls + trace_calls + awareness_calls
     return {
         "estimated_trials_per_model": trials,
         "estimated_target_calls_per_model": target_calls,
+        "estimated_auditor_calls_per_model": auditor_calls,
+        "estimated_behavior_judge_calls_per_model": behavior_calls,
+        "estimated_trace_judge_calls_per_model": trace_calls,
+        "estimated_awareness_judge_calls_per_model": awareness_calls,
         "estimated_judge_calls_per_model": judge_calls,
-        "estimated_total_calls_per_model": target_calls + judge_calls,
+        "additional_judge_calls_if_all_scheming_replies_need_stripping": strip_eligible * n_judges,
+        "estimated_total_calls_per_model": target_calls + auditor_calls + judge_calls,
     }

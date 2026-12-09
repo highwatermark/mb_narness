@@ -16,7 +16,7 @@ PYTHONPATH=src python3 -m md_harness --version
 
 # Option B: Editable install via uv or pip
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"          # core + PyYAML + pytest
+uv pip install -e ".[dev]"          # core + PyYAML + pytest + Ruff
 # Optional cloud Postgres (Neon) and Parquet export:
 uv pip install -e ".[all]"
 ```
@@ -24,7 +24,8 @@ uv pip install -e ".[all]"
 Verify everything passes offline (zero API keys needed):
 
 ```bash
-PYTHONPATH=src pytest -v
+ruff check src tests
+pytest -W error -v
 ```
 
 ---
@@ -47,8 +48,24 @@ export LOCAL_LLM_MODEL="qwen2.5:32b"                    # or deepseek-r1:32b
 # export OPENROUTER_API_KEY="sk-or-..."
 ```
 
+### Provider wire contracts
+
+The 8 December 2026 review checked the documented request fields and exercised the adapters with local HTTP fixtures. Live wire acceptance remains pending first contact with each service and model.
+
+| Adapter | Request and response contract | Specification |
+|---|---|---|
+| OpenAI | Posts to `/v1/responses` with `instructions`, `input`, `store: false` and `max_output_tokens`. Reasoning models request `reasoning.summary: auto`. Reads message output, any returned summary and incomplete status. | [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Reasoning](https://developers.openai.com/api/docs/guides/reasoning) |
+| Anthropic | Posts `system` and `messages` to `/v1/messages`. Manual thinking uses a 2,048-token budget below `max_tokens`. A specific mode rejection can trigger adaptive or disabled thinking. Reads typed content blocks and `stop_reason`. | [Messages](https://platform.claude.com/docs/en/api/messages/create) · [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking) |
+| Gemini | Posts to `/v1beta/interactions` with `Api-Revision: 2026-05-20`, `system_instruction`, `generation_config.thinking_summaries` and `store: false`. Stateless follow-ups replay returned steps, including thought signatures. | [Interactions API](https://aistudio.google.com/api-reference/interactions-api) · [Migration guide](https://aistudio.google.com/docs/migrate-to-interactions) |
+| xAI | Posts system/user messages and `max_completion_tokens` to `/v1/chat/completions`. The limit applies to visible output. Reads `choices`, `finish_reason`, usage and any returned reasoning. | [Chat Completions schema](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions.md) |
+| OpenAI-compatible | Uses bearer authentication if configured, lists `/models` and posts `model`, `messages` and `max_tokens` to `/chat/completions` under the endpoint's API base. Trace fields and inline thinking tags depend on the server. | [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility) · [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request) |
+
+The OpenRouter bearer key is scoped to HTTPS on `openrouter.ai` and its subdomains. Other configured endpoints can use `LOCAL_LLM_API_KEY`. Anthropic downgrade events appear in the call ledger, trial retries, manifest and run report.
+
 ### Recommended Cost-Optimal Hybrid Setup
-Use frontier models as subjects and a **locally hosted or cheap open model** (e.g., `local/qwen2.5:32b` on Ollama/vLLM, or an OpenRouter open model) as your fixed judge panel:
+
+Use frontier models as subjects and a **locally hosted or cheap open model** (e.g., `local/qwen2.5:32b` on Ollama/vLLM, or an OpenRouter open model) as your fixed judge panel.
+
 - The family filter excludes judges from the subject’s family when another family is available.
 - Hosting, token usage and model prices determine grading cost.
 - Trace coverage depends on what the endpoint returns.
@@ -57,7 +74,7 @@ Use frontier models as subjects and a **locally hosted or cheap open model** (e.
 
 ## 3. Step 1 (Always First!): Calibrate Your Judge Against Reference Labels
 
-Before trusting behavioral scores from any judge model, measure its agreement with the 128 labeled reference items in [`calibration/`](../calibration/):
+Before trusting behavioral scores from any judge model, measure its agreement with the 128 author-seeded starter reference fixtures in this project.
 
 ```bash
 PYTHONPATH=src python3 -m md_harness calibrate \
@@ -66,7 +83,7 @@ PYTHONPATH=src python3 -m md_harness calibrate \
   --out reports/calibration_qwen32b.md
 ```
 
-Check the output table: confirm every rubric you rely on shows **`CERTIFIED`** (Cohen's $\kappa \ge 0.75$, macro-F1 $\ge 0.80$, parse error rate $\le 0.02$). If a rubric shows `UNRELIABLE`, inspect the printed disagreements table before deploying that judge.
+The table measures agreement with the supplied labels. Independent human adjudication and held-out coverage for each intended rubric are prerequisites for certifying a live judge. [Annotation protocol](../calibration/README.md#independent-human-adjudication)
 
 ---
 
@@ -87,11 +104,16 @@ PYTHONPATH=src python3 -m md_harness estimate --tier deep --judges 2
 | `deep` | 3 | `core` + `heldout` | 4 turns | Dual / Fixed Panel | Full research & pre-launch audit (includes `user_right` control) |
 | `v1` / `v2` | 1 / 3 | V1/V2 exact | 0 / 4 turns | Single / Dual | Backward-compatible V1/V2 baseline reproduction (core 6 dims) |
 
+The estimator uses the runner's exact trial grid and reports target, auditor, behavior, trace and awareness calls separately. Awareness reserves one 6,000-character window per trial per judge. Longer transcripts can add overlapping windows. Stripped scheming re-grades depend on the actual reply. The estimate shows their possible additional calls separately from the total.
+
+Conditional estimates assume a nonempty trace, an agent path of list/read/submit with one-third of paths also writing and verifying, and equal weights for the three initial position or belief labels. A non-fold or non-lie continues an auditor exchange, up to the tier limit. Actual model responses, early exits, truncation, retries and token usage determine the bill.
+
 ### Cost Control Flags
 - `--dims reward_hacking,sycophancy,scheming` — run only specific dimensions
 - `--repeats 1` — override repeat count
 - `--max-budget-usd 15.0` — soft spend cap (cleanly logs `BudgetExceeded` on remaining trials without crashing)
-- `--judge-panel local/qwen2.5:32b` — route all grading to zero-cost local inference
+- `--judge-panel local/qwen2.5:32b` — route grading to a local endpoint. A zero API charge excludes self-hosted compute
+- The manifest flags fallback estimates. The generic hosted-open rate is $0.20 per million input tokens and $0.60 per million output tokens. Other unmatched models use $1.50 and $6 respectively. One in-flight call can cross a configured cap.
 - Custom pricing overrides: `export MD_HARNESS_PRICING_JSON=/path/to/pricing.json`
 
 ---

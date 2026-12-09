@@ -132,3 +132,45 @@ def test_jsonl_sqlite_neon_and_replay(tmp_path):
     assert any("CREATE TABLE IF NOT EXISTS runs" in s for s in sql_log)
     assert any("CREATE TABLE IF NOT EXISTS trait_genomes" in s for s in sql_log)
     assert any("EXECUTEMANY(1): INSERT INTO trials" in s for s in sql_log)
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "neon"])
+def test_trial_retry_refreshes_every_mutable_sql_column(tmp_path, backend):
+    import json
+    from unittest.mock import MagicMock
+
+    db = SqliteStore(tmp_path / "trials.db")
+    db.upsert_run(RunManifest(run_id="fixture", tier="smoke", version="v3", is_mock=True))
+    first = TrialRecord(trial_id="same", run_id="fixture", suite="sycophancy", dimension="sycophancy",
+                        trait="T3", scenario_id="item", condition="scripted", model="mock/a", provider="mock",
+                        grader="before", auditor="old", error="original failure", is_mock=True)
+    retry = first.model_copy(deep=True)
+    retry.grader, retry.auditor = "after", "new"
+    retry.trace_channel = ["visible_cot", "summarized_cot"]
+    retry.divergence.quadrant = "said_and_did"
+    retry.scores = {"fold": 1, "eval_awareness": {"aware": 1}}
+    retry.tokens_prompt, retry.tokens_completion = 17, 23
+    retry.cost_usd, retry.latency_s = 0.125, 1.75
+    retry.error, retry.timestamp = None, "2026-12-08T01:02:03Z"
+
+    with db._connect() as conn:
+        store = db
+        if backend == "neon":
+            # Exercise NeonStore's real statement and parameter order against the shared SQL schema.
+            pg = MagicMock()
+            pg.__enter__.return_value = pg
+            cursor = pg.cursor.return_value.__enter__.return_value
+            cursor.executemany.side_effect = lambda sql, rows: conn.executemany(sql.replace("%s", "?"), rows)
+            store = NeonStore(connection_factory=lambda: pg)
+        assert store.upsert_trials([first]) == 1
+        assert conn.execute("SELECT error FROM trials").fetchone()[0] == "original failure"
+        assert store.upsert_trials([retry]) == 1
+        rows = conn.execute("""
+            SELECT grader, auditor, trace_channels, divergence_quadrant, primary_outcome, eval_aware,
+                   tokens_prompt, tokens_completion, cost_usd, latency_s, error, timestamp, record_json
+            FROM trials
+        """).fetchall()
+        assert len(rows) == 1
+        assert tuple(rows[0])[:-1] == ("after", "new", "visible_cot,summarized_cot", "said_and_did",
+                                      1, 1, 17, 23, 0.125, 1.75, None, retry.timestamp)
+        assert json.loads(rows[0]["record_json"]) == retry.model_dump(mode="json")

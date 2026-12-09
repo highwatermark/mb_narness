@@ -236,6 +236,9 @@ class RunManifest(BaseModel):
     total_tokens_completion: int = 0
     total_cost_usd: float = 0.0
     budget_cap_usd: float | None = None
+    pricing_notes: dict[str, list[str]] = Field(default_factory=dict)
+    has_estimated_fallback_pricing: bool = False
+    reasoning_fallbacks: dict[str, int] = Field(default_factory=dict)
     run_options: dict[str, Any] = Field(default_factory=dict)
     providers: dict[str, Any] = Field(default_factory=dict)
     graders: dict[str, Any] = Field(default_factory=dict)
@@ -345,6 +348,7 @@ class PromptClause(BaseModel):
 class DiagnosisFinding(BaseModel):
     dimension: str
     delta: float
+    trigger: str | None = None
     evidence_grade: Literal["A", "B", "C", "D"] = "C"
     suspect_clauses: list[PromptClause] = Field(default_factory=list)
     trace_evidence: list[str] = Field(default_factory=list)

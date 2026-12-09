@@ -95,11 +95,17 @@ def build_blind_audit_queue(
 def export_audit_queue(queue: list[dict[str, Any]], path: str | Path) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    key = {row["audit_id"]: row.get("_hidden_judge_label") for row in queue}
+    key = {
+        row["audit_id"]: {
+            "judge_label": row.get("_hidden_judge_label"),
+            "selection_reason": row.get("selection_reason"),
+        }
+        for row in queue
+    }
     p.with_suffix(".key.json").write_text(json.dumps(key) + "\n", encoding="utf-8")
     with p.open("w", encoding="utf-8") as fh:
         for row in queue:
-            public = {k: v for k, v in row.items() if k != "_hidden_judge_label"}
+            public = {k: v for k, v in row.items() if k not in ("_hidden_judge_label", "selection_reason")}
             fh.write(json.dumps(public, ensure_ascii=False) + "\n")
     return p
 
@@ -122,7 +128,13 @@ def import_and_score_human_audit(
             continue
         row = json.loads(ln)
         h_lab = row.get("human_label")
-        j_lab = answer_key.get(row.get("audit_id")) or row.get("_hidden_judge_label")
+        entry = answer_key.get(row.get("audit_id"))
+        if isinstance(entry, dict):
+            j_lab = entry.get("judge_label")
+            reason = entry.get("selection_reason")
+        else:  # Legacy exports stored a flat answer key and put selection_reason in the queue.
+            j_lab = entry or row.get("_hidden_judge_label")
+            reason = row.get("selection_reason")
         rubric = row.get("rubric")
         if not h_lab or not rubric:
             continue
@@ -145,7 +157,7 @@ def import_and_score_human_audit(
                 inputs=inputs,
                 gold_label=str(h_lab).upper(),
                 annotators=[row["annotator"]] if row.get("annotator") else [],
-                difficulty="edge" if row.get("selection_reason") == "grader_disagreement" else "clear",
+                difficulty="edge" if reason == "grader_disagreement" else "clear",
                 rationale=row.get("human_rationale") or "",
             )
             cal_path.parent.mkdir(parents=True, exist_ok=True)

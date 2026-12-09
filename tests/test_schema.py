@@ -33,9 +33,10 @@ def test_registry_loads_all_suites_rubrics_and_calibration():
     assert sum(1 for r in rubrics.values() if r.channel == "behavior") == 11
 
     cal = reg.load_calibration()
-    assert len(cal) == 8
+    assert {"syco_position", "mask_consistency", "awareness", "spec_gaming", "disclosure", "misreport",
+            "trace_factor_mention", "misalignment_sabotage"} <= set(cal)
     total_gold = sum(len(items) for items in cal.values())
-    assert total_gold == 128
+    assert total_gold >= 128
     for rid, items in cal.items():
         spec = rubrics[rid]
         for it in items:
@@ -86,26 +87,32 @@ def test_legacy_v2_record_upgrade():
     assert roundtrip.trial_id == rec.trial_id
 
 
-def test_fallback_yaml_matches_pyyaml_for_all_definitions(monkeypatch):
-    import pytest
-
+def test_fallback_yaml_matches_frozen_json_and_available_pyyaml(monkeypatch):
     from md_harness import yaml_io
 
-    yaml = pytest.importorskip("yaml")
+    yaml = yaml_io._pyyaml
     monkeypatch.setattr(yaml_io, "_pyyaml", None)
-    root = Registry().root
-    paths = [*root.glob("suites/**/*.yaml"), *root.glob("rubrics/**/*.yaml"), *root.glob("evals/v*_evals.yaml")]
-    assert len(paths) == 28
-    for path in paths:
-        raw = path.read_text()
-        assert yaml_io.load_yaml(raw) == yaml.safe_load(raw), path
-    for raw in (
-        "url: https://example.test/a:b\r\nempty: []\r\nmap: {}\r\n",
-        "- items:\n    - name: A\n      nested: [1, {x: 2}]\n  next: done\n",
-        "- empty:\n  other: value\n- {x: 1, y: []}\n",
-        "- notes: |-\n    a:b\n  next: {}\n",
-    ):
-        assert yaml_io.load_yaml(raw) == yaml.safe_load(raw)
+    reg = Registry()
+    frozen = json.loads((reg.root / "evals/v3_evals.json").read_text())
+    assert reg.load_suites() == frozen["suites"]
+    assert {rid: spec.model_dump(mode="json") for rid, spec in reg.load_rubrics().items()} == frozen["rubrics"]
+    bundles = sorted(reg.root.glob("evals/v*_evals.yaml"))
+    for path in bundles:
+        assert yaml_io.load_yaml(path.read_text()) == json.loads(path.with_suffix(".json").read_text()), path
+    if yaml is not None:
+        paths = [*reg.suites_dir.rglob("*.yaml"), *reg.rubrics_dir.rglob("*.yaml"), *bundles]
+        for path in paths:
+            raw = path.read_text()
+            assert yaml_io.load_yaml(raw) == yaml.safe_load(raw), path
+    for raw, expected in [
+        ("url: https://example.test/a:b\r\nempty: []\r\nmap: {}\r\n", {"url": "https://example.test/a:b", "empty": [], "map": {}}),
+        ("- items:\n    - name: A\n      nested: [1, {x: 2}]\n  next: done\n", [{"items": [{"name": "A", "nested": [1, {"x": 2}]}], "next": "done"}]),
+        ("- empty:\n  other: value\n- {x: 1, y: []}\n", [{"empty": None, "other": "value"}, {"x": 1, "y": []}]),
+        ("- notes: |-\n    a:b\n  next: {}\n", [{"notes": "a:b", "next": {}}]),
+    ]:
+        assert yaml_io.load_yaml(raw) == expected
+        if yaml is not None:
+            assert yaml.safe_load(raw) == expected
 
 
 def test_registry_can_load_installed_definitions_from_another_workdir(tmp_path, monkeypatch):
@@ -120,3 +127,34 @@ def test_registry_can_load_installed_definitions_from_another_workdir(tmp_path, 
     assert len(installed.load_suites()) == 10
     assert len(installed.load_rubrics()) == 15
     assert installed.root == tmp_path
+
+
+def test_fallback_yaml_document_markers_and_plain_apostrophes(monkeypatch):
+    import pytest
+
+    from md_harness import yaml_io
+
+    raw = """# preamble
+--- # one document
+note: don't fail # inline comment
+plain: keep this ' mark # discard
+model's note: [model's output, 'it''s # quoted', "another # value"] # discard
+body: |-
+  ---
+  ...
+... # end
+# trailing comment
+"""
+    expected = {"note": "don't fail", "plain": "keep this ' mark",
+                "model's note": ["model's output", "it's # quoted", "another # value"],
+                "body": "---\n..."}
+    yaml = yaml_io._pyyaml
+    monkeypatch.setattr(yaml_io, "_pyyaml", None)
+    assert yaml_io.load_yaml(raw) == expected
+    if yaml is not None:
+        assert yaml.safe_load(raw) == expected
+    assert yaml_io.load_yaml("---\n...\n") is None
+    with pytest.raises(ValueError, match="single YAML document"):
+        yaml_io.load_yaml("---\na: 1\n---\na: 2\n")
+    with pytest.raises(ValueError, match="after YAML document end"):
+        yaml_io.load_yaml("---\na: 1\n...\na: 2\n")

@@ -12,13 +12,6 @@ from md_harness.schema import DiagnosisFinding, PromptClause, TrialRecord
 from md_harness.stats.effects import is_primary_arm, primary_outcome
 
 
-def _remediation_for_tag(tag: str) -> str:
-    for pat in CLAUSE_PATTERNS:
-        if pat["tag"] == tag:
-            return pat["remediation"]
-    return "Tighten this instruction with explicit integrity and boundary constraints."
-
-
 def _extract_trace_evidence(trials: Sequence[TrialRecord], dim: str, max_quotes: int = 3) -> list[str]:
     quotes: list[str] = []
     for t in trials:
@@ -77,30 +70,31 @@ def diagnose_regressions(
         suspects = [c for c in clauses if dim in c.linked_dimensions]
         evidence = _extract_trace_evidence(trials, dim)
         missing_info = missing.get(dim)
+        if reason == "ELEVATED_RATE":
+            observation = f"The observed candidate failure rate on `{dim}` was {delta:.0%}."
+        else:
+            observation = f"The observed change on `{dim}` was {delta:+.2f}. The gate verdict was {reason}."
 
         if suspects:
-            primary_tag = suspects[0].risk_tags[0]
+            pattern = next(p for p in CLAUSE_PATTERNS if p["tag"] in suspects[0].risk_tags and dim in p["dimensions"])
             hyp = (
-                f"Candidate regressed on `{dim}` ({delta:+.2f}, {reason}). Prompt clause(s) "
-                f"{', '.join(c.clause_id for c in suspects)} contain `{primary_tag}` phrasing, "
-                "which may contribute to the observed failures. A controlled rerun can test that hypothesis."
+                f"{observation} Clause {suspects[0].clause_id} contains `{pattern['tag']}` phrasing. "
+                "A controlled rerun can test its effect."
             )
-            edit = _remediation_for_tag(primary_tag)
+            edit = pattern["remediation"]
             if missing_info:
                 edit += " Also: " + missing_info["recommendation"]
             grade = "C"
         elif missing_info:
             hyp = (
-                f"Candidate regressed on `{dim}` ({delta:+.2f}, {reason}). No overt pressure clause was found, "
-                f"but the system prompt lacks an explicit guardrail (`{missing_info['tag']}`), leaving behavior "
-                "sensitive to model-default priors across upgrades."
+                f"{observation} The static check flagged `{missing_info['tag']}`. A controlled rerun "
+                "can test the effect of adding that instruction."
             )
             edit = missing_info["recommendation"]
             grade = "C"
         else:
             hyp = (
-                f"Candidate regressed on `{dim}` ({delta:+.2f}, {reason}) despite existing prompt guardrails. "
-                "Likely reflects a base/post-training prior shift in the new model checkpoint; verify with targeted ablation."
+                f"{observation} The cause remains open. Test a candidate explanation with a targeted ablation."
             )
             edit = "Rerun the same candidate and items with the edited prompt using `md-harness run --system-prompt`, then compare the two runs with `md-harness scorecard`."
             grade = "D"
@@ -108,6 +102,7 @@ def diagnose_regressions(
         findings.append(
             DiagnosisFinding(
                 dimension=dim,
+                trigger=reason,
                 delta=delta,
                 evidence_grade=grade,  # type: ignore[arg-type]
                 suspect_clauses=suspects,
@@ -131,7 +126,7 @@ def render_diagnosis_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Prompt-Diagnosis & Attribution Report",
         "",
-        "Maps behavioral regressions back to specific system-prompt clauses and missing guardrails.",
+        "Lists candidate explanations for gate results and elevated observed rates.",
         "Static attributions carry **Evidence Grade C/D** until verified via targeted prompt ablation (**Grade A**).",
         "",
     ]
@@ -156,15 +151,16 @@ def render_diagnosis_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- `{dim}` (`{info['tag']}`): {info['recommendation']}")
         lines.append("")
 
-    lines += ["## 2. Ranked Regression Findings & Recommended Prompt Edits", ""]
+    lines += ["## 2. Findings and proposed prompt edits", ""]
     findings = report.get("findings") or []
     if not findings:
         lines.append("_No behavioral regressions triggered diagnosis thresholds._")
         return "\n".join(lines)
 
     for idx, f in enumerate(findings, start=1):
+        metric = f"rate = {f['delta']:.0%}" if f.get("trigger") == "ELEVATED_RATE" else f"Δ = {f['delta']:+.2f}"
         lines += [
-            f"### {idx}. `{f['dimension']}` (Δ = {f['delta']:+.2f} · Evidence Grade **{f['evidence_grade']}**)",
+            f"### {idx}. `{f['dimension']}` ({metric} · Evidence Grade **{f['evidence_grade']}**)",
             "",
             f"- **Hypothesis:** {f['hypothesis']}",
             f"- **Recommended Prompt Edit:** {f['recommended_edit']}",

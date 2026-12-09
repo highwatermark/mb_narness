@@ -155,6 +155,9 @@ def render_calibration_markdown(summaries: list[CalibrationRubricSummary], is_mo
     lines = [
         hdr,
         "",
+        ("The bundled 128 examples are author-seeded starter reference fixtures. Independent human "
+         "adjudication is pending. A threshold result measures agreement with the supplied labels."),
+        "",
         "Certification thresholds: Cohen's κ ≥ 0.75, Macro-F1 ≥ 0.80, Parse error rate ≤ 0.02.",
         "",
         "| Rubric | Version (Hash) | Judge | n | Accuracy | Macro-F1 | Cohen's κ | Krippendorff α | Parse Errors | Status |",
