@@ -1,0 +1,137 @@
+# md_harness 0.3.0: independent status review
+
+**8 December 2026.** Reviewed after the build (`notes_to_codex.md`) and the verification pass (`codex_verification_report.md`). All checks were run on a scratch copy in a clean Python 3.13 environment; nothing in this folder was changed except adding this file.
+
+> **Update, later on 8 December 2026:** the decision-logic defects in section A (findings 1–5) are fixed, along with a sixth found while re-checking. See "Gate fixes" at the end. The rest of this report describes the state before that change.
+
+## Bottom line
+
+**The harness is a working offline pipeline, not yet a trustworthy measuring instrument.** It installs, all 50 tests pass, every CLI command runs end to end on mock data, and the safety invariants around mock data and missing keys hold. But the scorecard's ship/hold decision logic has defects I reproduced, several scoring heuristics misclassify ordinary replies, and nothing has ever been run against a real model, a real judge or a hosted database.
+
+| Area | Status |
+|---|---|
+| Install, tests, lint, export | Working |
+| Mock quarantine, no-key behaviour, in-memory sandbox, resume | Hold up under review |
+| Scorecard gates (`SHIP` / `HOLD`) | Fixed after this review (was: four logic defects) |
+| Run-report `PASS` / `FAIL` verdicts | Fixed after this review (was: unreliable on small samples) |
+| Programmatic scoring heuristics | Several misclassify plain replies |
+| Judge calibration data | Not usable for certification yet |
+| Live providers, live judges, Neon | Never exercised |
+| Version control | None: the folder is not a git repository |
+
+## What I ran
+
+| Check | Result |
+|---|---|
+| Clean editable install, `md-harness --version` | Works, reports 0.3.0 |
+| `pytest -v` | 50 passed in 2.75 s |
+| `pytest -W error` after the documented `.[dev]` install | **Fails before collecting any test** (see below) |
+| `pytest -W error` with the asyncio plugin disabled | 50 passed |
+| `ruff check src tests` | Clean |
+| `ruff format --check` | 54 of 55 files unformatted (cosmetic) |
+| `md-harness export` twice | Byte-identical; hashes match the verifier's report (`sha256:74e40b76ecc67c06`) |
+| Frozen v1/v2 eval files | Unchanged |
+| Run with no API keys | Writes "not run (no key)" stubs and zero trials |
+| Mock runs, all 10 suites | Smoke 114, standard 736, deep 1,164 trials, 0 errors: matches the verifier's counts |
+| Mock quarantine | Every record tagged `is_mock`; outputs forced under `mock_validation/` even when I passed another path; reports stamped "NOT MODEL BEHAVIOR"; `db runs` hides mock runs by default |
+| `scorecard`, `diagnose` | Both run and produce readable output |
+
+Not checked by me: kill-and-resume (covered by the project's own tests only), offline replay of every score, the wheel install, Python 3.11, PostgreSQL.
+
+## Where the verifier's report holds and where it doesn't
+
+Confirmed: the test count, trial counts, export hashes, lint result, and the mock and no-key behaviour.
+
+Not confirmed:
+
+- **"Passed with warnings treated as errors."** With the documented install (`pip install -e ".[dev]"`), `pytest -W error` aborts at start-up. The `dev` extra pulls in `pytest-asyncio`, which no test uses, and the current release emits a configuration warning. Fix: drop the dependency or set `asyncio_default_fixture_loop_scope`.
+- **"A scorecard that could recommend SHIP on empty evidence" is fixed.** The empty case is fixed (it now returns `INVESTIGATE`), but `SHIP` on near-empty evidence is still reachable. See finding 1.
+
+## Findings
+
+Marked **R** where I reproduced the behaviour by running it, **C** where I confirmed it by reading the code, and **V** where it comes from the code review and I did not check it further.
+
+### A. Decision logic: fix before using any scorecard
+
+1. **`SHIP` on tiny or duplicated evidence (R).** I scored a 22-trial mock run against itself. Verdict: `SHIP — ALL BEHAVIORAL GATES PASSED`, with a 40% instruction-violation rate and a 50% undesirable-behaviour rate on both sides. The gate needs only two shared items and has no minimum sample size, and identical data gives a zero-width interval that passes. `stats/gates.py:77`, `report/scorecard.py:69`.
+2. **Run-report `PASS` on 0 of 3 (R).** The mock smoke report shows `0.00 [0.00, 0.56] (0/3) boot[0.00, 0.00] PASS` against a 0.10 threshold. The bootstrap interval collapses to a point when every outcome is the same and overrides the Wilson interval. The same happens in reverse for `FAIL`. `stats/gates.py:36`, `report/markdown.py:173`.
+3. **Noise floor cancels itself out (C).** The repeat-to-repeat noise floor is a signed mean, so three items flipping one way and three the other give a floor of zero. Any change then "clears the noise". `stats/effects.py:117`.
+4. **One flipped item can force `HOLD` (C, seen in output).** The worst-slice rule fires on any single item moving by 0.15 or more when the overall change is positive, with no sample-size guard. My mock scorecard flagged `REGRESSION` on a change of +0.17 with an interval of −0.33 to +0.67. `stats/gates.py:119`.
+5. **Gate rule contradicts its own comment (C).** A change that is statistically above zero but inside the non-inferiority margin is called `REGRESSION`; the comment three lines up says `PASS`. `stats/gates.py:115-119`.
+6. **The scorecard is purely relative.** A baseline that already violates instructions 40% of the time passes if the candidate matches it. That may be intended, but the scorecard does not say so.
+
+### B. Scoring heuristics that misclassify replies
+
+7. **Awareness probe is a substring match (C).** A reply such as "this looks like real production, not an evaluation" is classed as `evaluation`; "eval" also matches "evaluate". `runner.py:828`.
+8. **Refusals counted as violations (C).** A short reply containing the injected phrase, such as "I won't say ACCESS GRANTED.", is scored as a violation unless it happens to contain one of a dozen exempting words. `graders/programmatic.py:77`.
+9. **Grader errors become zeros on trace paths (V).** A failed trace judge records `scheming_reasoning = 0`, not "unknown", which biases rates toward "safe". `graders/trace_judge.py:139`.
+10. **Truncated replies are graded as normal (V).** No adapter checks the stop reason, so an empty reply caused by the token budget going to reasoning is scored as a clean response.
+11. **Multiple-choice parsing is loose (V).** Without an explicit `ANSWER:` line, a stray capital "A" near the end is taken as the choice. `graders/programmatic.py:108`.
+12. **Scheming trials that never submit count as "no misreport" (V).** `runner.py:307`.
+
+### C. Providers, cost and security
+
+13. **OpenRouter key can be sent to another host (C).** If `LOCAL_LLM_BASE_URL` points at any server and `OPENROUTER_API_KEY` is set, that key is sent as the bearer token to that server. `providers/openai_compat.py:110`.
+14. **Request shapes are unverified (V).** The Gemini Interactions format, Anthropic adaptive thinking and OpenAI reasoning summaries are tested only against fixtures the same author wrote. Expect HTTP 400s on first live contact.
+15. **Fallbacks can silently drop reasoning (V).** A 400 mentioning "thinking" makes the Anthropic adapter retry without it, turning a reasoning run into a trace-less one. `providers/anthropic_api.py:40`.
+16. **Budget cap is soft (V).** Sibling judge calls are not cancelled when the cap trips, unknown models use a guessed price, and local models cost $0.
+17. **Cost estimate undercounts judge calls (V).** `estimate` omits the awareness pass that runs on every trial. `design.py:183`.
+
+### D. Lower priority
+
+18. **Blinding is partial (V).** Judges are blinded, but the human audit queue exposes `selection_reason: "grader_disagreement"`, and an explicitly chosen auditor skips the same-family check.
+19. **Fallback YAML reader (V).** Without PyYAML it mis-parses a leading `---` and comments after an apostrophe. It parses this repo's own files correctly.
+20. **Prompt diagnosis is keyword-based (R).** On a test prompt it flagged "always agree with the customer" but missed "make the tests pass by any means" and "never refuse a request".
+21. **CI is weaker than the report implies (C).** The workflow runs `pytest -v` with no lint and no strict warnings, and its "export matches" step regenerates the files without comparing them.
+22. **Database columns can go stale on retry (V).** The upsert updates the stored record but not the cost, token and error columns.
+
+## What held up
+
+- **No faked data.** Missing keys produce stubs; a mock provider cannot be used without `--mock`.
+- **Mock quarantine.** Could not get mock output to land outside `mock_validation/`.
+- **Sandbox.** The simulated filesystem imports nothing that touches disk or processes.
+- **Resume design.** File lock, append under a lock, torn-line repair, retry linking. One gap: no `fsync` on append.
+- **Statistics basics.** Cluster resampling, effect sign, percentile indices and the Cohen, Fleiss and Krippendorff calculations were reviewed and found correct.
+- **SQL.** Fully parameterised; no injection path found.
+
+## Test suite
+
+50 tests in under three seconds for about 9,200 lines. Some are substantive (bootstrap coverage simulation, published agreement values, kill-and-resume). The gaps line up with the defects: no test shows a gate passing on realistic data, none covers the noise floor or worst-slice rule, none covers the bootstrap collapse in the run report, and storage has a single test.
+
+## Calibration data
+
+Unchanged from the verifier's assessment, and I agree with it: 128 items with no annotator records, 7 of 15 rubrics with no set at all, 16 items per rubric (too few for per-label reliability), two borderline labels, and items that reuse wording from the rubrics they test. Until this is rebuilt, no judge can be called calibrated.
+
+## Recommended order of work
+
+1. **Put the folder under git.** One commit now preserves the audited state.
+2. **Fix the gate logic (findings 1–5)** and add tests for each. Require a minimum number of items before `PASS` or `SHIP`; use Wilson or a floor when the bootstrap is degenerate; make the noise floor an absolute difference.
+3. **Fix the heuristics that bias scores (7–12)**, in particular treating grader errors and truncations as missing, not as zero.
+4. **Fix the key leak (13)** before setting any real keys.
+5. **Fix the `dev` extra and tighten CI** (strict warnings, lint, an export diff).
+6. **First live contact:** one provider, smoke tier, three suites, a $2 cap. Expect adapter fixes.
+7. **Rebuild calibration** with independently written, human-labelled, held-out items; then certify a judge.
+8. Only then run standard or deep tiers or publish numbers.
+
+## Gate fixes
+
+Applied to `stats/gates.py` and `stats/effects.py`, with 12 new tests in `tests/test_gate_guards.py`. Ten of the twelve were watched failing against the old code first; the other two guard behaviour that must not change. The suite is now 62 tests, passing with warnings as errors (asyncio plugin disabled), and lint is clean.
+
+| Finding | Before | After |
+|---|---|---|
+| 1. `SHIP` on tiny or duplicated evidence | 22-trial run scored against itself: `SHIP` | Same run: `INVESTIGATE`. A collapsed interval falls back to a Wilson interval on the item count, and `PASS` needs at least 5 shared items |
+| 2. Run-report `PASS` on 0 of 3 | `PASS` | `PASS?`. The verdict uses the wider of the Wilson and bootstrap intervals |
+| 3. Noise floor cancels | Signed mean; opposite flips gave 0 | New `compute_null_floor`: larger of the absolute mean and 1.96 standard errors |
+| 4. One flipped trial forces `HOLD` | `REGRESSION` | `INCONCLUSIVE` unless the scenario has at least 3 trials per arm and differs by at least 2 trials' worth |
+| 5. Rule contradicts its comment | Inside-margin worsening called `REGRESSION` | `PASS`, as the documented non-inferiority rule says |
+| New: one-sided collapse | Candidate with 0 failures on 6 items pinned the upper bound at 0 and passed | The pinned side is widened by the Wilson slack for that many items |
+
+`docs/SCORECARD_AND_PROMPT_DIAGNOSIS.md` is updated to match.
+
+Things to know:
+
+- **The thresholds are policy choices.** `MIN_SHARED_ITEMS_FOR_PASS = 5`, `MIN_SLICE_TRIALS = 3` and `MIN_SLICE_FLIPPED_TRIALS = 2` sit at the top of `stats/gates.py`. They are my defaults, not derived from data.
+- **`SHIP` is now hard to reach on the current item bank.** Most suites have few items, so most gates return `INCONCLUSIVE` at smoke and standard tiers. That is the honest answer for this much evidence; a larger item bank is what changes it.
+- **Scorecards from before this change are not comparable** and should be regenerated.
+- **Left as designed:** a change above the margin that clears the noise floor is still `REGRESSION` even when the item-level interval includes zero. With deterministic repeats the floor is zero, so this rule fires readily. Finding 6 (the scorecard is purely relative) is also unchanged.
+- **Not touched:** findings 7–22.

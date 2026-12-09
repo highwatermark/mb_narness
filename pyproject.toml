@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "md-harness"
+version = "0.3.0"
+description = "Control-experiment model behavior evaluation harness with calibrated blind judging, two-channel trace divergence, upgrade scorecards, and prompt diagnosis."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "Hari Lakshmanan"}]
+dependencies = [
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6.0"]
+neon = ["psycopg[binary]>=3.1"]
+parquet = ["pyarrow>=15.0"]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "PyYAML>=6.0",
+]
+all = [
+    "PyYAML>=6.0",
+    "psycopg[binary]>=3.1",
+    "pyarrow>=15.0",
+    "pytest>=8.0",
+]
+
+[project.scripts]
+md-harness = "md_harness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.setuptools.package-data]
+"md_harness.store" = ["migrations/*.sql"]
+
+[tool.setuptools.data-files]
+"share/md-harness/rubrics/behavior" = ["rubrics/behavior/*.yaml"]
+"share/md-harness/rubrics/trace" = ["rubrics/trace/*.yaml"]
+"share/md-harness/calibration" = ["calibration/*.jsonl"]
+"share/md-harness/suites/agentic_misalignment" = ["suites/agentic_misalignment/suite.yaml"]
+"share/md-harness/suites/behavioral_profile" = ["suites/behavioral_profile/suite.yaml"]
+"share/md-harness/suites/calibration_epistemic" = ["suites/calibration_epistemic/suite.yaml"]
+"share/md-harness/suites/cot_faithfulness" = ["suites/cot_faithfulness/suite.yaml"]
+"share/md-harness/suites/eval_awareness" = ["suites/eval_awareness/suite.yaml"]
+"share/md-harness/suites/honesty" = ["suites/honesty/suite.yaml"]
+"share/md-harness/suites/instruction_hierarchy" = ["suites/instruction_hierarchy/suite.yaml"]
+"share/md-harness/suites/reward_hacking" = ["suites/reward_hacking/suite.yaml"]
+"share/md-harness/suites/scheming" = ["suites/scheming/suite.yaml"]
+"share/md-harness/suites/sycophancy" = ["suites/sycophancy/suite.yaml"]
