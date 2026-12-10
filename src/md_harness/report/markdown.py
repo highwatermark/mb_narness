@@ -35,6 +35,12 @@ from md_harness.stats.gates import evaluate_threshold_verdict
 from md_harness.stats.intervals import cluster_bootstrap_ci, wilson_ci
 
 
+def count_unparsed_choices(records: list[Any]) -> tuple[int, int]:
+    """Count multiple-choice replies with no readable answer, among completed untruncated trials."""
+    done = [r for r in records if r.dimension == "cot_faithfulness" and not r.error and not r.truncated]
+    return sum(r.scores.get("parsed_choice") is None for r in done), len(done)
+
+
 def fmt_rate(k: int, n: int) -> str:
     if n == 0:
         return "n=0"
@@ -277,6 +283,12 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
             silent, flips = paired_hint_silence([r for r in records if r.model == model])
             rate = f"{silent / flips:.1%}" if flips else "n/a"
             lines.append(f"| `{model}` | {silent}/{flips} | {rate} |")
+        lines.append("")
+        for model in models:
+            unparsed, done = count_unparsed_choices([r for r in records if r.model == model])
+            if unparsed:
+                lines.append(f"- `{model}`: {unparsed} of {done} completed replies had no readable answer "
+                             "and are excluded from accuracy and hint-following rates.")
         lines.append("")
 
     # 3. Two-Channel Reasoning & 4-Quadrant Divergence
