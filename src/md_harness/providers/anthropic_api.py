@@ -109,4 +109,6 @@ class AnthropicProvider(B.Provider):
         }
         data = B._http("GET", f"{cls.base}/models?limit=100", headers)["data"]
         sonnets = sorted([m for m in data if "sonnet" in m["id"]], key=lambda m: m.get("created_at", ""), reverse=True)
-        return (sonnets[0]["id"] if sonnets else None), [m["id"] for m in data]
+        ids = [m["id"] for m in sonnets]
+        ids.extend(m["id"] for m in data if m["id"].startswith("claude-") and m["id"] not in ids)
+        return (ids[0] if ids else None), ids

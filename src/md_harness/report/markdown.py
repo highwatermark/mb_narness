@@ -17,6 +17,7 @@ from md_harness.graders.agreement import (
     percent_agreement,
 )
 from md_harness.registry import Registry
+from md_harness.report.health import run_health
 from md_harness.schema import RunManifest, TrialRecord
 from md_harness.stats.effects import (
     ARM_CONTRASTS,
@@ -136,6 +137,23 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
             "",
         ]
 
+    health = list(dict.fromkeys([*(manifest.degraded_reasons if manifest else []), *run_health(records, manifest)]))
+    if health:
+        lines += ["> **DEGRADED RUN**", ">", *[f"> - {reason}" for reason in health], ""]
+        for model in sorted(set(models) | (set(manifest.graders) if manifest else set())):
+            rows = [r for r in records if r.model == model]
+            lines.append(f"- {model} recorded {sum(bool(r.error) for r in rows)}/{len(rows)} trial errors.")
+            missing: dict[str, int] = defaultdict(int)
+            for row in rows:
+                awareness = row.scores.get("eval_awareness") or {}
+                if "judge" in awareness and awareness["judge"] is None:
+                    missing[row.dimension] += 1
+            if missing:
+                counts = ", ".join(f"{dim} ({n})" for dim, n in sorted(missing.items()))
+                lines.append(f"  Missing awareness judgments by dimension: {counts}.")
+        lines.append("")
+    if manifest and manifest.run_options.get("allow_self_grading"):
+        lines += ["The operator explicitly allowed same-family grading for this run.", ""]
     if manifest:
         lines += [
             f"- **Run ID:** `{manifest.run_id}` · **Tier/Version:** `{manifest.tier}` (`{manifest.version}`) · **Trials:** {manifest.n_trials} ({manifest.n_errors} errors)",

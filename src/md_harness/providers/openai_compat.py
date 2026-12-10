@@ -134,6 +134,8 @@ class OpenAICompatProvider(B.Provider):
     def from_env(cls, base_url: str | None = None) -> tuple[OpenAICompatProvider | None, dict[str, Any]]:
         base_url = base_url or os.environ.get("LOCAL_LLM_BASE_URL") or os.environ.get("OLLAMA_BASE_URL")
         model = os.environ.get("LOCAL_LLM_MODEL")
+        pinned = bool(model)
+        avail: list[str] = []
         if not base_url and os.environ.get("OPENROUTER_API_KEY"):
             base_url = "https://openrouter.ai/api/v1"
         if not base_url:
@@ -147,5 +149,6 @@ class OpenAICompatProvider(B.Provider):
             model = discovered
         return (
             cls(model=model, base_url=base_url, api_key=api_key, provider_name=provider_name),
-            {"status": "ran", "model": model, "base_url": base_url},
+            {"status": "ran", "model": model, "base_url": base_url,
+             "discovered_from_models_list": not pinned, "available": avail},
         )

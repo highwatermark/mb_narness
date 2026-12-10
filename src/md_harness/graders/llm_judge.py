@@ -8,7 +8,14 @@ from string import Formatter
 from typing import Any
 
 from md_harness.graders.programmatic import parse_json_obj
-from md_harness.providers.base import BudgetExceeded, Provider, run_budget, trial_calls
+from md_harness.providers.base import (
+    BudgetExceeded,
+    Provider,
+    ProviderUnavailable,
+    redact,
+    run_budget,
+    trial_calls,
+)
 from md_harness.registry import Registry
 from md_harness.schema import RubricSpec
 
@@ -89,7 +96,7 @@ async def judge_single(
     except Exception as exc:  # noqa: BLE001 -- retain provider failures as typed grader outcomes
         rec.update(
             label="GRADER_ERROR",
-            error=f"{type(exc).__name__}: {str(exc)[:300]}",
+            error=redact(str(exc) if isinstance(exc, ProviderUnavailable) else f"{type(exc).__name__}: {exc}")[:400],
             tokens_prompt=0,
             tokens_completion=0,
             cost_usd=0.0,
@@ -107,7 +114,10 @@ async def judge_panel(
     """Score with 1, 2, or N blind judges; majority vote for >=3, primary+second audit for 2."""
     rubric = registry.get_rubric(rubric_id)
     if not panel:
-        raise ValueError("Grader panel must contain at least one Provider")
+        return {"rubric": rubric.id, "rubric_version": rubric.version, "rubric_hash": rubric.rubric_hash,
+                "channel": rubric.channel, "grader": "unassigned", "grader_family": "unassigned",
+                "label": "GRADER_ERROR", "adjudicated_label": "GRADER_ERROR", "blinded": True,
+                "error": "provider_unavailable: no eligible judge", "panel_votes": [], "total_cost_usd": 0.0}
 
     def vote(i: int, grader: Provider):
         role = "primary" if i == 0 else ("second" if i == 1 else f"panel_{i+1}")
@@ -150,6 +160,7 @@ async def judge_panel(
             "rubric_hash": rubric.rubric_hash,
             "label": v["label"],
             "reason": v.get("reason"),
+            "error": v.get("error"),
         }
         for v in votes
     ]

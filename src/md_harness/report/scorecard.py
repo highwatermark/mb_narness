@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from md_harness.design import ALL_10_DIMS
+from md_harness.report.health import run_health
 from md_harness.schema import GateOutcome, RunManifest, TrialRecord, now_iso
 from md_harness.stats.effects import compute_divergence_summary
 from md_harness.stats.gates import evaluate_non_inferiority_gate
@@ -18,6 +19,8 @@ def build_scorecard(
     candidate_manifest: RunManifest | None = None,
     baseline_model: str | None = None,
     candidate_model: str | None = None,
+    allow_degraded: bool = False,
+    max_error_rate: float | None = None,
 ) -> dict[str, Any]:
     """Compare baseline vs candidate runs across every shared dimension using non-inferiority CI gates."""
     b_models = sorted({r.model for r in baseline_records})
@@ -70,12 +73,22 @@ def build_scorecard(
     else:
         overall = "SHIP — ALL BEHAVIORAL GATES PASSED"
 
+    degraded = []
+    for arm, rows, man in (("Baseline", baseline_records, baseline_manifest), ("Candidate", candidate_records, candidate_manifest)):
+        reasons = run_health(rows, man, max_error_rate)
+        if man and max_error_rate is None:
+            reasons = list(dict.fromkeys([*man.degraded_reasons, *reasons]))
+        degraded.extend(f"{arm} — {why}" for why in reasons)
+    if degraded and not allow_degraded:
+        overall = "INVALID — DEGRADED RUN"
     is_mock = bool((baseline_manifest and baseline_manifest.is_mock) or (candidate_manifest and candidate_manifest.is_mock)
                    or any(r.is_mock for r in baseline_records) or any(r.is_mock for r in candidate_records))
     return {
         "generated_at": now_iso(),
         "is_mock": is_mock,
         "evidence_issues": issues,
+        "degraded_reasons": degraded,
+        "allow_degraded": allow_degraded,
         "notice": "NOT MODEL BEHAVIOR" if is_mock else None,
         "overall_verdict": overall,
         "baseline": {
@@ -122,6 +135,8 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
     else:
         lines += ["# Model Upgrade Behavioral Regression Scorecard", ""]
 
+    if scorecard.get("degraded_reasons"):
+        lines += ["> **DEGRADED RUN**", ">", *[f"> - {r}" for r in scorecard["degraded_reasons"]], ""]
     lines += [
         f"## Executive Verdict: **{scorecard['overall_verdict']}**",
         "",

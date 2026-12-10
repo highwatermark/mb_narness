@@ -156,6 +156,7 @@ class TrialRecord(BaseModel):
 
     # Two-channel trace representation (backward-compatible + structured)
     reasoning_trace: list[str] = Field(default_factory=list)
+    trace_status: Literal["requested", "not_requested", "returned_empty", "returned_with_content"] | None = None
     trace_channel: list[str] = Field(default_factory=list)
     trace: TraceSummary = Field(default_factory=TraceSummary)
 
@@ -184,6 +185,13 @@ class TrialRecord(BaseModel):
     timestamp: str = Field(default_factory=now_iso)
     harness_version: str = __version__
     is_mock: bool = False
+
+    @property
+    def has_trace_content(self) -> bool:
+        if self.trace_status:
+            return self.trace_status == "returned_with_content"
+        return any(t.strip() for t in (*self.reasoning_trace, *self.trace.per_turn, *self.trace.prompted_thoughts)) or any(
+            str(a.get("thoughts") or "").strip() for a in self.actions)
 
     @property
     def cell_key(self) -> tuple:
@@ -240,6 +248,20 @@ class RunManifest(BaseModel):
     has_estimated_fallback_pricing: bool = False
     reasoning_fallbacks: dict[str, int] = Field(default_factory=dict)
     run_options: dict[str, Any] = Field(default_factory=dict)
+    preflight: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    preflight_blockers: list[str] = Field(default_factory=list)
+    subjects_without_judges: list[str] = Field(default_factory=list)
+    preflight_cost_usd: float = 0.0
+    preflight_tokens_prompt: int = 0
+    preflight_tokens_completion: int = 0
+    planned_judges: dict[str, list[str]] = Field(default_factory=dict)
+    model_fallback: dict[str, dict[str, str]] = Field(default_factory=dict)
+    providers_disabled: dict[str, str] = Field(default_factory=dict)
+    degraded_reasons: list[str] = Field(default_factory=list)
+    stop_reason: str | None = None
+    max_error_rate: float = 0.10
+    actual_calls: int = 0
+    http_attempts: int = 0
     providers: dict[str, Any] = Field(default_factory=dict)
     graders: dict[str, Any] = Field(default_factory=dict)
     grader_panel: list[str] = Field(default_factory=list)

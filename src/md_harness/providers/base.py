@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import random
+import re
 import time
 import urllib.error
 import urllib.request
@@ -17,9 +19,24 @@ from md_harness.providers.pricing import estimate_cost_usd, extract_tokens, look
 
 RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 
+def redact(message: str) -> str:
+    """Remove credentials before truncating, printing or journaling provider errors."""
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+                 "XAI_API_KEY", "OPENROUTER_API_KEY", "LOCAL_LLM_API_KEY"):
+        if value := os.environ.get(name):
+            message = message.replace(value, "[redacted]")
+    return re.sub(r"(?:sk-|AIza)[A-Za-z0-9_-]+", "[redacted]", message)
+
+
+def is_permanent_quota_error(status: int, body: str) -> bool:
+    return status == 402 or (status == 429 and bool(re.search(
+        r"""(?:(?<![a-z0-9])limit(?:_value)?["']?\s*[:=]\s*["']?0(?![\d.])|free[\s_-]+tier|prepayment|"""
+        r"""billing|insufficient_quota|credit balance)""", body, re.IGNORECASE)))
+
 
 class APIError(Exception):
     def __init__(self, status: int, body: str):
+        body = redact(body)
         super().__init__(f"HTTP {status}: {body[:400]}")
         self.status = status
         self.body = body
@@ -58,9 +75,11 @@ async def with_backoff(
     last_err: Exception | None = None
     for attempt in range(retries + 1):
         try:
+            if budget := run_budget.get():
+                budget.http_attempts += 1
             return await asyncio.to_thread(fn, *args)
         except APIError as exc:
-            if exc.status not in RETRY_STATUS or attempt == retries:
+            if exc.status not in RETRY_STATUS or is_permanent_quota_error(exc.status, exc.body) or attempt == retries:
                 raise
             last_err = exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
@@ -69,12 +88,16 @@ async def with_backoff(
             last_err = exc
         delay = random.uniform(0.0, min(cap, base * (2**attempt)))
         if log is not None:
-            log.append({"retry": attempt + 1, "error": str(last_err)[:200], "sleep_s": round(delay, 2)})
+            log.append({"retry": attempt + 1, "error": redact(str(last_err))[:200], "sleep_s": round(delay, 2)})
         await asyncio.sleep(delay)
     raise RuntimeError("Unreachable backoff state")
 
 
 class BudgetExceeded(RuntimeError):
+    pass
+
+
+class ProviderUnavailable(RuntimeError):
     pass
 
 
@@ -87,6 +110,13 @@ class BudgetTracker:
         self.lock = asyncio.Lock() if max_budget_usd is not None else None
         self.pricing_sources: dict[str, set[str]] = {}
         self.reasoning_fallbacks: Counter[str] = Counter()
+        self.providers_disabled: dict[str, str] = {}
+        self.unavailable_models: dict[str, str] = {}
+        self.preflight_ok: set[str] = set()
+        self.probing = False
+        self.stop_reason: str | None = None
+        self.provider_locks: dict[str, asyncio.Lock] = {}
+        self.calls = self.http_attempts = 0
 
     def observe(self, model: str, response: dict[str, Any]) -> None:
         if source := response.get("rate_source"):
@@ -95,6 +125,8 @@ class BudgetTracker:
             self.reasoning_fallbacks[mode] += 1
 
     def check_available(self) -> None:
+        if self.stop_reason:
+            raise ProviderUnavailable(self.stop_reason)
         if self.exceeded():
             raise BudgetExceeded(f"Estimated spend reached the ${self.max_budget_usd:.2f} cap")
 
@@ -138,12 +170,31 @@ class Provider:
     ) -> dict[str, Any]:
         """Execute one chat turn and return a uniform output dict."""
         budget = run_budget.get()
-        async with self.sem, (budget.lock if budget and budget.lock else nullcontext()):
+        # Serialize live dispatch per provider so concurrent subjects and judges see its first fatal error.
+        guard = (budget.provider_locks.setdefault(self.name, asyncio.Lock())
+                 if budget and not budget.lock and self.name not in ("mock", "replay") else nullcontext())
+        async with self.sem, guard, (budget.lock if budget and budget.lock else nullcontext()):
             if budget:
                 budget.check_available()
+                unavailable = budget.providers_disabled.get(self.name) or budget.unavailable_models.get(self.id)
+                if unavailable and not budget.probing:
+                    raise ProviderUnavailable(f"provider_unavailable: {unavailable}")
+                budget.calls += 1
             retry_log: list[dict[str, Any]] = []
             t0 = time.time()
-            out = await self._chat(system, messages, max_tokens, reasoning, retry_log)
+            try:
+                out = await self._chat(system, messages, max_tokens, reasoning, retry_log)
+            except APIError as exc:
+                if budget and not budget.probing and (exc.status in (401, 403) or is_permanent_quota_error(exc.status, exc.body)):
+                    reason = f"{self.id} {exc}"[:400]
+                    budget.providers_disabled.setdefault(self.name, reason)
+                    if self.id in budget.preflight_ok:
+                        budget.stop_reason = f"provider_unavailable: auth or billing failure after successful preflight: {reason}"
+                    raise ProviderUnavailable(budget.stop_reason or f"provider_unavailable: {reason}") from exc
+                raise
+            out.setdefault("trace_requested", reasoning)
+            out.setdefault("trace_status", "returned_with_content" if (out.get("reasoning") or "").strip()
+                           else ("returned_empty" if out["trace_requested"] else "not_requested"))
             prompt_tok, comp_tok = extract_tokens(out.get("usage"), self.name)
             rate = self._rate_for_call()
             cost = 0.0 if self.name == "replay" else estimate_cost_usd(self.id, prompt_tok, comp_tok, rate)

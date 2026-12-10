@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from md_harness.providers.anthropic_api import AnthropicProvider
-from md_harness.providers.base import Provider
+from md_harness.providers.base import Provider, redact
 from md_harness.providers.gemini_api import GeminiProvider
 from md_harness.providers.mock import MockProvider
 from md_harness.providers.openai_api import OpenAIProvider
@@ -52,6 +52,7 @@ def detect_providers(
     overrides: dict[str, str] | None = None,
     include_local: bool = True,
     local_base_url: str | None = None,
+    list_models: bool = False,
 ) -> tuple[list[Provider], dict[str, Any]]:
     """Re-read os.environ now; discover latest models; never fake missing providers."""
     overrides = overrides or {}
@@ -80,9 +81,10 @@ def detect_providers(
                 "status": "ran",
                 "model": model,
                 "discovered_from_models_list": name not in overrides,
+                "available": avail or [],
             }
         except Exception as exc:  # noqa: BLE001 -- discovery errors belong in the manifest
-            manifest[name] = {"status": "error", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
+            manifest[name] = {"status": "error", "reason": redact(str(exc))[:300]}
 
     # Optional open/local OpenAI-compatible provider
     if include_local:
@@ -102,11 +104,24 @@ def detect_providers(
             try:
                 local_p, local_m = OpenAICompatProvider.from_env(local_base_url)
             except Exception as exc:  # noqa: BLE001 -- isolate each provider discovery failure
-                local_p, local_m = None, {"status": "error", "reason": f"{type(exc).__name__}: {str(exc)[:300]}"}
+                local_p, local_m = None, {"status": "error", "reason": redact(str(exc))[:300]}
             manifest["local_open"] = local_m
             if local_p is not None:
                 provs.append(local_p)
 
+    if list_models:
+        for provider in provs:
+            info = manifest.get(provider.name, manifest.get("local_open", {}))
+            if info.get("discovered_from_models_list"):
+                continue
+            try:
+                if isinstance(provider, OpenAICompatProvider):
+                    _, available = provider.discover(provider.base, provider.api_key)
+                else:
+                    _, available = type(provider).discover()
+                info["available"] = available
+            except Exception as exc:  # noqa: BLE001 -- an inventory error must not replace an explicit pin
+                info["inventory_error"] = redact(str(exc))[:300]
     return provs, manifest
 
 
@@ -128,6 +143,7 @@ def assign_grader_panels(
     dual_grader: bool = True,
     explicit_auditor: Provider | None = None,
     allow_self_grading: bool = False,
+    allow_unassigned: bool = False,
 ) -> tuple[dict[str, list[Provider]], dict[str, Provider]]:
     """Assign (grader_panel_per_subject, auditor_per_subject) enforcing family exclusion.
 
@@ -149,6 +165,11 @@ def assign_grader_panels(
         if fixed_panel:
             eligible = [j for j in fixed_panel if j.family != subj.family]
             if not eligible and not (allow_self_grading and single_family):
+                if allow_unassigned:
+                    panels[subj.id] = []
+                    if explicit_auditor:
+                        auditors[subj.id] = explicit_auditor
+                    continue
                 raise ValueError(f"No independent judge in fixed panel for {subj.id}")
             panel = eligible or list(fixed_panel)
             panels[subj.id] = panel if dual_grader else panel[:1]
@@ -160,6 +181,11 @@ def assign_grader_panels(
         else:
             g1 = pick_grader_ring(subj, subjects, hop=1)
             if g1.family == subj.family and not (allow_self_grading and single_family):
+                if allow_unassigned:
+                    panels[subj.id] = []
+                    if explicit_auditor:
+                        auditors[subj.id] = explicit_auditor
+                    continue
                 raise ValueError(f"Configure an independent --judge-panel for {subj.id} or opt in with --allow-self-grading")
             panel = [g1]
             if dual_grader:

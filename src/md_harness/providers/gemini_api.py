@@ -138,5 +138,5 @@ class GeminiProvider(B.Provider):
             tier_bonus = 2 if ("pro" in model_id or "hydrogen" in model_id or "neon" in model_id) else (1 if "flash" in model_id else 0)
             return (ver, tier_bonus, model_id)
 
-        best = max(candidates, key=rank) if candidates else None
-        return best, ids
+        candidates.sort(key=rank, reverse=True)
+        return (candidates[0] if candidates else None), candidates

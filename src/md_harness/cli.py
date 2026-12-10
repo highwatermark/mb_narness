@@ -4,6 +4,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import re
+import shlex
 import sys
 import uuid
 from collections.abc import Sequence
@@ -25,6 +28,7 @@ from md_harness.graders.human_queue import (
 from md_harness.providers.detect import build_provider_from_spec
 from md_harness.registry import Registry
 from md_harness.report.genome import build_trait_genome
+from md_harness.report.health import run_health
 from md_harness.report.markdown import render_run_report
 from md_harness.report.scorecard import build_scorecard, render_scorecard_markdown
 from md_harness.runner import execute_run
@@ -32,6 +36,31 @@ from md_harness.store.jsonl import JsonlStore
 from md_harness.store.neon_store import NeonStore
 from md_harness.store.sqlite_store import SqliteStore
 from md_harness.yaml_io import dump_yaml_file
+
+
+def load_env_file(path: Path) -> None:
+    """Read literal KEY=value assignments without shell execution or interpolation."""
+    values = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)", line)
+        if not match:
+            raise ValueError(f"Invalid environment assignment at line {number}")
+        name, raw = match.groups()
+        if raw.startswith(('"', "'")):
+            try:
+                fields = shlex.split(raw, comments=True, posix=True)
+            except ValueError:
+                raise ValueError(f"Invalid quoted environment value at line {number}") from None
+            if len(fields) != 1:
+                raise ValueError(f"Invalid quoted environment value at line {number}")
+            value = fields[0]
+        else:
+            value = re.split(r"\s+#", raw, maxsplit=1)[0].rstrip()
+        values[name] = value
+    os.environ.update(values)
 
 
 def _parse_kv_list(items: list[str]) -> dict[str, str]:
@@ -95,14 +124,38 @@ def _cmd_run(args: argparse.Namespace) -> int:
             system_prompt_path=args.system_prompt,
             tag=args.tag,
             max_budget_usd=args.max_budget_usd,
+            preflight_only=args.cmd == "preflight",
+            list_models=getattr(args, "list_models", False),
+            skip_preflight=args.skip_preflight,
+            allow_degraded=args.allow_degraded,
+            max_error_rate=args.max_error_rate,
             runs_dir=args.runs_dir,
             sync_sqlite=not args.no_sqlite,
             sync_neon=args.sync_neon,
             registry=reg,
         )
     )
-    print(json.dumps(manifest.providers, indent=2))
-    if not records:
+    for name, info in manifest.providers.items():
+        print(f"{name}: {info.get('model') or info.get('status')} {info.get('reason', '')}".rstrip())
+        if getattr(args, "list_models", False):
+            print(f"  Discovery candidates: {', '.join(info.get('available', [])) or '(none listed)'}")
+            if info.get("inventory_error"):
+                print(f"  Inventory error: {info['inventory_error']}")
+    for model, result in manifest.preflight.items():
+        print(f"Preflight {model}: {result['status']} {result.get('reason', '')}".rstrip())
+    for model, panel in manifest.planned_judges.items():
+        print(f"{model} → {', '.join(panel) or '(no eligible judge)'}")
+    for provider, fallback in manifest.model_fallback.items():
+        print(f"{provider} fallback: {fallback['requested']} → {fallback['used']} ({fallback['reason']})")
+    manifest.max_error_rate = args.max_error_rate
+    manifest.degraded_reasons = run_health(records, manifest)
+    for reason in manifest.degraded_reasons:
+        print(f"DEGRADED RUN — {reason}")
+    status = int(bool(manifest.stop_reason or (manifest.degraded_reasons and not args.allow_degraded)))
+    if args.cmd == "preflight":
+        print(f"{manifest.run_id} · {manifest.actual_calls} calls · estimated USD {manifest.total_cost_usd:.6f} · {out_path}")
+        return int(bool(manifest.degraded_reasons or not manifest.preflight))
+    if not records and not manifest.degraded_reasons:
         print(f"No providers available; wrote manifest stub -> {out_path}")
         return 0
     print(
@@ -114,7 +167,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     rp = _output(requested, reg, args, manifest.is_mock)
     rp.write_text(report_md + "\n", encoding="utf-8")
     print(f"Report written -> {rp}")
-    return int(bool(manifest.n_errors))
+    return status
 
 
 def _cmd_estimate(args: argparse.Namespace) -> int:
@@ -187,6 +240,8 @@ def _cmd_scorecard(args: argparse.Namespace) -> int:
         candidate_manifest=c_man,
         baseline_model=args.baseline_model,
         candidate_model=args.candidate_model,
+        allow_degraded=args.allow_degraded,
+        max_error_rate=args.max_error_rate,
     )
     md = render_scorecard_markdown(sc)
     if args.out:
@@ -352,11 +407,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--system-prompt", help="Path to company production system prompt overlay")
     p_run.add_argument("--tag", help="Human-readable run tag (e.g., baseline, candidate)")
     p_run.add_argument("--max-budget-usd", type=float, help="Soft USD spend cap per run")
+    p_run.add_argument("--skip-preflight", action="store_true", help="Skip availability probes before trials")
+    p_run.add_argument("--allow-degraded", action="store_true", help="Continue with missing evidence and retain the warning")
+    p_run.add_argument("--max-error-rate", type=float, default=0.10, help="Maximum tolerated fraction of errored trials")
     p_run.add_argument("--runs-dir", help="Override runs output directory")
     p_run.add_argument("--report-out", help="Override Markdown report output path")
     p_run.add_argument("--no-sqlite", action="store_true")
     p_run.add_argument("--sync-neon", action="store_true", help="Sync run and trials to Neon PostgreSQL via DATABASE_URL")
     p_run.set_defaults(func=_cmd_run)
+    p_pre = sub.add_parser("preflight", parents=[p_run], add_help=False, help="Probe participants and show judge assignments")
+    p_pre.add_argument("--list-models", action="store_true", help="Print eligible models in discovery order")
 
     # estimate
     p_est = sub.add_parser("estimate", help="Dry-run call count estimate for a tier")
@@ -390,6 +450,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--candidate", required=True, help="Candidate run ID, tag, or JSONL path")
     p_sc.add_argument("--baseline-model")
     p_sc.add_argument("--candidate-model")
+    p_sc.add_argument("--allow-degraded", action="store_true", help="Calculate gates while retaining the degraded warning")
+    p_sc.add_argument("--max-error-rate", type=float, help="Override the error threshold recorded in the run")
     p_sc.add_argument("--runs-dir")
     p_sc.add_argument("--out", help="Markdown scorecard output path")
     p_sc.add_argument("--json-out", help="JSON scorecard output path (for diagnose & CI)")
@@ -447,12 +509,16 @@ def build_parser() -> argparse.ArgumentParser:
     pdb_r.add_argument("--runs-dir")
     p_db.set_defaults(func=_cmd_db)
 
+    for parser in (ap, *sub.choices.values()):
+        parser.add_argument("--env-file", type=Path, default=argparse.SUPPRESS, help="Load literal environment assignments from this file")
     return ap
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if hasattr(args, "env_file"):
+        load_env_file(args.env_file)
     return int(args.func(args))
 
 

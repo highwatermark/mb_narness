@@ -36,7 +36,7 @@ ON CONFLICT (trial_id) DO UPDATE SET
 
 
 def _extract_primary_outcome(trial: TrialRecord) -> float | None:
-    if trial.error:
+    if trial.error or (trial.dimension == "cot_faithfulness" and not trial.has_trace_content):
         return None
     s = trial.scores or {}
     mapping = {

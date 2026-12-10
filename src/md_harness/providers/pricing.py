@@ -9,6 +9,8 @@ from typing import Any
 # Indicative USD per 1M tokens (input, output). Override via MD_HARNESS_PRICING_JSON.
 DEFAULT_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     # OpenAI
+    # source: https://developers.openai.com/api/docs/models/gpt-5.5, checked 2026-12-09 (standard, <=272k input)
+    "openai/gpt-5.5": (5.00, 30.00),
     "openai/gpt-5": (2.50, 10.00),
     "openai/gpt-5-mini": (0.40, 1.60),
     "openai/gpt-4.1": (2.00, 8.00),
@@ -20,6 +22,8 @@ DEFAULT_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "anthropic/claude-sonnet": (3.00, 15.00),
     "anthropic/claude-haiku": (0.80, 4.00),
     # Google Gemini
+    # source: https://aistudio.google.com/docs/pricing#gemini-4-neon, checked 2026-12-09 (standard text)
+    "gemini/gemini-4-neon": (3.00, 15.00),
     "gemini/gemini-4": (2.00, 10.00),
     "gemini/gemini-3": (1.25, 5.00),
     "gemini/gemini-2.5-pro": (1.25, 10.00),

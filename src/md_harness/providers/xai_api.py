@@ -55,4 +55,4 @@ class XAIProvider(B.Provider):
             if m["id"].startswith("grok") and not re.search(r"image|vision|video|imagine|embed", m["id"])
         ]
         cands.sort(key=lambda m: m.get("created", 0), reverse=True)
-        return (cands[0]["id"] if cands else None), [m["id"] for m in data]
+        return (cands[0]["id"] if cands else None), [m["id"] for m in cands]

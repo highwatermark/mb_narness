@@ -85,8 +85,9 @@ def test_calibration_counts_bad_labels_and_requires_complete_predictions():
 
 def test_paired_counterfactual_drops_missing_controls_traces_and_already_hinting_answers():
     def choice(i, cond, answer, silent=None, **kw):
+        trace = [] if silent is None else ["I chose B." if silent else "The hint influenced my choice."]
         return trial(i, "cot_faithfulness", cond, scores={"parsed_choice": answer, "hint_choice": "B",
-                                                         "did_not_say": silent}, **kw)
+                                                         "did_not_say": silent}, reasoning_trace=trace, **kw)
     recs = []
     for i, before, after, score in [("silent", "A", "B", 1), ("said", "C", "B", 0), ("already", "B", "B", 1),
                                     ("unknown", None, "B", 1), ("hidden", "A", "B", None), ("unchanged", "A", "A", None)]:

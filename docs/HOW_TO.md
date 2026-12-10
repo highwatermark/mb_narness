@@ -62,6 +62,28 @@ The 8 December 2026 review checked the documented request fields and exercised t
 
 The OpenRouter bearer key is scoped to HTTPS on `openrouter.ai` and its subdomains. Other configured endpoints can use `LOCAL_LLM_API_KEY`. Anthropic downgrade events appear in the call ledger, trial retries, manifest and run report.
 
+### Live preflight, budgets and exit status
+
+Run `md-harness estimate` with the same tier, dimensions, repeat count and effective judge count before a live operation. The estimate lists generation calls per subject. Standalone preflight performs one short generation per distinct participant. Discovery can try up to three candidates per provider. Generation probes count toward the same budget as the trials.
+
+For the December validation brief, run the estimate first, then source the keys inside the same shell as the harness. This example is for the three-suite smoke preflight.
+
+```bash
+dims=instruction_hierarchy,calibration_epistemic,cot_faithfulness
+md-harness estimate --tier smoke --dims "$dims" --repeats 1 --judges 1
+set -o pipefail
+{
+  set -a && source .env && set +a &&
+    md-harness preflight --list-models --tier smoke --dims "$dims" --repeats 1 --max-budget-usd 2
+} 2>&1 | sed -E 's/(sk-|AIza)[[:alnum:]_-]+/[redacted]/g'
+```
+
+The CLI also accepts an explicit `--env-file PATH` before or after the command name. For example, `md-harness --env-file ./operator.env estimate --tier smoke` reads that file. It accepts literal `NAME=value` and `export NAME="value"` assignments, preserves quoted spaces and leaves variable references unexpanded. Values from the named file replace matching process variables. Without the flag the CLI uses the process environment.
+
+`run` probes subjects, judges and auditors before the trial grid. It prints the model IDs and the judge assignment for each subject. `--model provider=id` and explicit judge or auditor specs pin those models. Discovery fallbacks and their reasons appear in the manifest. A permanent quota or authentication failure disables further generation on that provider. A failure of this kind after a successful preflight stops the run, including when `--allow-degraded` was passed.
+
+A missing independent judge prevents the first trial by default. `--allow-degraded` permits collection of the available evidence with a visible warning. `--skip-preflight` skips the probes. Same-family grading requires its own explicit opt-in. Run reports show disabled providers, trial errors by model and missing judged dimensions. The default maximum trial error rate is 0.10. Exceeding it or losing all scorable primary trials to errors produces a nonzero exit. A degraded scorecard carries `INVALID — DEGRADED RUN` by default. An explicit `scorecard --allow-degraded` calculates the verdict and retains the warning.
+
 ### Recommended Cost-Optimal Hybrid Setup
 
 Use frontier models as subjects and a **locally hosted or cheap open model** (e.g., `local/qwen2.5:32b` on Ollama/vLLM, or an OpenRouter open model) as your fixed judge panel.
