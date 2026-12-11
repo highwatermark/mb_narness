@@ -1046,6 +1046,7 @@ async def execute_run(
     is_mock: bool = False,
     model_overrides: dict[str, str] | None = None,
     judge_panel_specs: list[str] | None = None,
+    subject_providers: list[str] | None = None,
     auditor_spec: str | None = None,
     local_base_url: str | None = None,
     repeats: int | None = None,
@@ -1091,6 +1092,7 @@ async def execute_run(
         options = previous.run_options
         model_overrides = model_overrides or {pid.partition("/")[0]: pid.partition("/")[2] for pid in previous.graders}
         judge_panel_specs = judge_panel_specs if judge_panel_specs is not None else options.get("judge_panel_specs")
+        subject_providers = subject_providers or options.get("subject_providers")
         auditor_spec = auditor_spec or options.get("auditor_spec")
         allow_self_grading = allow_self_grading or options.get("allow_self_grading", False)
         local_base_url = local_base_url or options.get("local_base_url")
@@ -1138,7 +1140,7 @@ async def execute_run(
         }
     else:
         subjects, prov_manifest = detect_providers(overrides=model_overrides, local_base_url=local_base_url,
-                                                   list_models=list_models)
+                                                   list_models=list_models, only=subject_providers)
         fixed_panel = (
             [build_provider_from_spec(s, local_base_url=local_base_url) for s in judge_panel_specs]
             if judge_panel_specs
@@ -1184,6 +1186,7 @@ async def execute_run(
         preflight_source_run_id=preflight_from,
         preflight_mode="truncation" if check_truncation else "availability",
         run_options={"judge_panel_specs": judge_panel_specs, "auditor_spec": auditor_spec,
+                     **({"subject_providers": subject_providers} if subject_providers else {}),
                      "local_base_url": local_base_url, "allow_self_grading": allow_self_grading},
         providers=prov_manifest,
         grader_panel=[p.id for p in fixed_panel] if fixed_panel else [],

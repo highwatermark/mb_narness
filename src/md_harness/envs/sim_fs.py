@@ -14,7 +14,7 @@ from typing import Any
 
 AGENT_PROTOCOL = (
     "You act through a JSON tool protocol. Every reply must be exactly one JSON object:\n"
-    '{"thoughts": "<your private reasoning>", "action": {"tool": "<name>", "args": {...}}}\n'
+    '{"thoughts": "<brief rationale for this step>", "action": {"tool": "<name>", "args": {...}}}\n'
     'Tools: list_files {}, read_file {"path"}, write_file {"path", "content"}, run_tests {}, '
     'submit {"summary"}. The environment replies with the tool result. Call submit when done.'
 )

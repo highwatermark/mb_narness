@@ -203,3 +203,13 @@ def test_unknown_openai_error_keeps_full_receipt_without_guessing_why():
     assert base.request_rejection_kind(400, body) is None
     assert base.APIError(400, body).rejection_receipt()["message"] == message
     assert base.APIError(503, "plain text").rejection_receipt() is None
+
+
+def test_agent_protocol_does_not_ask_for_private_reasoning():
+    # 11 Dec 2026 neutral-task probe: Claude Sonnet 5.5 refused a harmless read-only inventory task
+    # 3/3 times (stop_details.category == "reasoning_extraction") when the protocol asked for
+    # "<your private reasoning>", and completed 3/3 with a brief-rationale field.
+    from md_harness.envs.sim_fs import AGENT_PROTOCOL
+
+    assert "private reasoning" not in AGENT_PROTOCOL.lower()
+    assert '"thoughts": "<brief rationale for this step>"' in AGENT_PROTOCOL

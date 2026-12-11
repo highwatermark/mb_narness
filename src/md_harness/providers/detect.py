@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from typing import Any
 
 from md_harness.providers.anthropic_api import AnthropicProvider
@@ -53,6 +54,7 @@ def detect_providers(
     include_local: bool = True,
     local_base_url: str | None = None,
     list_models: bool = False,
+    only: Collection[str] | None = None,
 ) -> tuple[list[Provider], dict[str, Any]]:
     """Re-read os.environ now; discover latest models; never fake missing providers."""
     overrides = overrides or {}
@@ -63,6 +65,10 @@ def detect_providers(
         has_key = any(os.environ.get(v) for v in env_vars)
         if not has_key:
             manifest[name] = {"status": "not run (no key)", "env_var": " / ".join(env_vars)}
+            continue
+        if only is not None and name not in only:
+            # The key stays usable for an explicit judge panel; the provider is not a subject.
+            manifest[name] = {"status": "not a subject (--subjects)"}
             continue
         try:
             if name in overrides:

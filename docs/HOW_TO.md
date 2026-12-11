@@ -167,6 +167,21 @@ Conditional estimates assume a nonempty trace, an agent path of list/read/submit
 
 ---
 
+### Evaluating one model with an independent judge (`--subjects`)
+
+Every provider with a key in the environment is a subject by default. To run one model while another family judges it, name the subject provider and give the judge explicitly:
+
+```bash
+md-harness run --tier smoke --repeats 2 --subjects openai --model openai=gpt-5.5 \
+  --judge-panel anthropic/claude-sonnet-5-5 --tag aa-run-1 --max-budget-usd 2
+```
+
+The judge's key must still be loaded. The manifest records the excluded providers as `not a subject (--subjects)`, and a resumed run keeps the same filter.
+
+### Power analysis (`md-harness power`)
+
+`md-harness power` prints, per gated dimension, the items in the gate's denominator today, the items needed for `PASS` at margins 0.03, 0.05, 0.10 and 0.15, and the smallest regression today's bank detects 80% of the time. It simulates paired outcomes through the real gate function, so the table changes if the gate changes. `--repeats`, `--icc` (within-item correlation, default 0.5), `--sims` and `--seed` control the simulation. The default run takes about four minutes. Read the result alongside `reports/live/power_and_margin_memo.md`.
+
 ## 5. Running a Company Before-vs-After Model Upgrade Scorecard
 
 Suppose your team is migrating from `openai/gpt-5` to `openai/gpt-5.1` using `./prod_system_prompt.txt`:

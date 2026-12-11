@@ -118,6 +118,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             is_mock=args.mock,
             model_overrides=overrides,
             judge_panel_specs=judge_panel,
+            subject_providers=[s.strip().lower() for s in args.subjects.split(",") if s.strip()] if args.subjects else None,
             auditor_spec=args.auditor,
             local_base_url=args.local_url,
             repeats=args.repeats,
@@ -197,6 +198,15 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
             raise ValueError("The observed judge count differs from the requested plan")
         est["observed_projection"] = project_observed_cost(suites, plan, store.read_trials(path), manifest)
     print(json.dumps({"tier": args.tier, "repeats": plan["repeats"], "dimensions": plan["dimensions"], **est}, indent=2))
+    return 0
+
+
+def _cmd_power(args: argparse.Namespace) -> int:
+    from md_harness.stats import power
+
+    counts = power.primary_item_counts(Registry().load_suites())
+    rows = power.power_rows(counts, repeats=args.repeats, icc=args.icc, sims=args.sims, seed=args.seed)
+    print(power.render_power_table(rows, args.repeats, args.icc, args.sims))
     return 0
 
 
@@ -420,6 +430,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--mock", action="store_true", help="Quarantined deterministic mock validation (NOT model behavior)")
     p_run.add_argument("--model", action="append", default=[], help="Override model, e.g. openai=gpt-5.1 or local=qwen2.5:32b")
     p_run.add_argument("--judge-panel", help="Comma-separated fixed judge panel, e.g. local/qwen2.5:32b,anthropic/claude-sonnet-4-5")
+    p_run.add_argument("--subjects", help="Comma-separated providers to evaluate, e.g. openai. Other keyed providers can still judge via --judge-panel")
     p_run.add_argument("--auditor", help="Explicit Petri auditor spec, e.g. open/deepseek-r1")
     p_run.add_argument("--local-url", help="Base URL for OpenAI-compatible open/local endpoint")
     p_run.add_argument("--repeats", type=int, help="Override repeat count per cell")
@@ -452,6 +463,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_est.add_argument("--observed-run", help="Exact live run ID for a cost and call projection from completed trials")
     p_est.add_argument("--runs-dir", help="Location of the observed run journal")
     p_est.set_defaults(func=_cmd_estimate)
+
+    # power
+    p_pow = sub.add_parser("power", help="Items needed for PASS and smallest detectable regression, per gated dimension")
+    p_pow.add_argument("--repeats", type=int, default=2)
+    p_pow.add_argument("--icc", type=float, default=0.5, help="Within-item correlation across repeats")
+    p_pow.add_argument("--sims", type=int, default=200)
+    p_pow.add_argument("--seed", type=int, default=0)
+    p_pow.set_defaults(func=_cmd_power)
 
     # calibrate
     p_cal = sub.add_parser("calibrate", help="Certify a candidate judge model against labeled calibration reference sets")

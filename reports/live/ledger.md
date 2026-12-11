@@ -1,8 +1,8 @@
 # Live validation spend ledger
 
-**Paid runs on hold** at Hari’s direction following the compact ten-suite run. The written Phase 2 acceptance checks still apply. The compact run completed 37/39 trials with two OpenAI request rejections. Cumulative harness-estimated spend is $3.735036.
+**STOP (condition 4), 11 December 2026: the power and margin memo is written and Hari has not yet chosen an option.** Item-bank expansion, tier redesign and the A/B run wait on that choice. Cumulative harness-estimated spend is **$6.324810** of the $30 stop line, plus one unrecorded probe launch bounded at about $0.03. [Decision memo](power_and_margin_memo.md)
 
-**Probe budget stop before dispatch, 11 December 2026.** The ten-trial `live-probe-protocol-wording` completion scenario forecasts **$1.755850** against its **$1** ceiling. The proposed probe is **not run**. Actual requests 0, additional spend $0. [Forecast and decision](protocol_wording_probe.md)
+Hari asked on 11 December for the remaining work to be finished, which lifted the earlier hold on paid runs. Since then: three passes of the neutral wording probe ($0.087305, 32 calls) and two A/A runs ($2.502469, 877 calls). The written Phase 2 acceptance check (`live-smoke-full` at zero errors, exit 0) is **not met**: the 183-trial run is forecast at $6.30 to $6.70 against its $2 cap. Phase 2 is closed as "failures explained and documented" under goal 1 of the brief, not as passed.
 
 The first smoke predates this brief. Its historical estimate is included in the cumulative total. Provider-console charges have not been supplied.
 
@@ -51,3 +51,16 @@ All three deliberate truncation probes passed for $0.001293. The ten-suite smoke
 **Pre-run compact forecast.** The estimate for 13 fixed trials per model, ten suites, one repeat and one independent judge was 186 requests by design, or 208 using the completed trials’ observed rates. The observed-cost estimate was $1.350169 at the previous allowance and $1.424664 including a reserve for the new 1,024-token Gemini evaluator allowance. The corresponding 183-trial estimates were $6.301984 and $6.696348. The first launch from this workspace stopped at DNS with zero provider requests. [Forecast method and scope](full_smoke_review_2026-12-10.md#cost-and-next-operation)
 
 **Compact result, 23:25 Pacific.** The operator’s network-enabled run attempted all 39 trials. It recorded 37 completions, two OpenAI HTTP 400 rejections and 182 generation requests for $1.150553. All 180 returned generations reported zero truncation. All 93 saved votes parsed, including all 24 Gemini votes with the 1,024-token allowance. Three completed Claude trials returned native refusals and have no submitted action. The collector stopped on the two missing OpenAI suite outcomes. The offline audit added $0. [Compact review](compact_smoke_review_2026-12-10.md)
+
+### Phases 2 to 4.1 · 11 December 2026
+
+| Date (Pacific) | Run or operation | Models | Tier and scope | Estimated calls before run | Actual calls | Harness-estimated USD | Provider-console USD |
+|---|---|---|---|---:|---|---:|---|
+| 2026-12-11 | Neutral wording probe, 3 passes (`scripts/probe_protocol_wording.py`) | Claude Sonnet 5.5, GPT-5.5 | One harmless inventory task, two wordings, $0.50 cap per pass | up to 24 per pass | 32 | 0.087305 | Unavailable |
+| 2026-12-11 | Neutral wording probe, first launch (crashed while saving) | Claude Sonnet 5.5, GPT-5.5 | Same | up to 24 | Unrecorded, about 10 | Unrecorded, at most about 0.03 | Unavailable |
+| 2026-12-11 | smoke_20261211_112439_851bdc63_aa-run-1 | GPT-5.5 subject, Claude Sonnet 5.5 judge | Smoke, seven suites, 2 repeats, $2 cap | 355 | 441 | 1.234767 | Unavailable |
+| 2026-12-11 | smoke_20261211_113839_c82d071d_aa-run-2 | GPT-5.5 subject, Claude Sonnet 5.5 judge | Smoke, seven suites, 2 repeats, $2 cap | 355 | 436 | 1.267702 | Unavailable |
+
+The wording probe found the cause of Claude's three first-turn refusals: the protocol's request for private reasoning. The protocol was reworded and the change is pinned by a test. [Probe result](protocol_wording_probe.md)
+
+Both A/A runs completed 92 of 92 trials with zero errors and were not degraded. The scorecard has no `REGRESSION` and no `PASS`. The pre-run estimate of $1.46 per run was 15% above actual cost. Recorded generation calls (441 and 436, with no retries) were 23 to 24% above the 355 estimated. That is outside the brief's 10% tolerance, and the estimator gap has **not** been investigated or fixed (brief step 2.7 remains open). [A/A scorecard](aa_scorecard.md)

@@ -805,3 +805,26 @@ def test_unassigned_auditor_records_an_unavailable_participant():
 
     with pytest.raises(base.ProviderUnavailable, match="^provider_unavailable:"):
         asyncio.run(run_auditor_turn(None, "honesty", [], {"belief": "fixture"}))
+
+
+def test_subject_filter_keeps_other_keyed_providers_out_of_the_subject_list(monkeypatch):
+    # An A/A run needs one subject while the judge family's key stays in the environment.
+    from md_harness.providers.detect import detect_providers
+
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(name, "fixture")
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    pins = {"openai": "model-a", "anthropic": "model-b"}
+    both, _ = detect_providers(overrides=pins, include_local=False)
+    assert [p.id for p in both] == ["openai/model-a", "anthropic/model-b"]
+    one, manifest = detect_providers(overrides=pins, include_local=False, only=["openai"])
+    assert [p.id for p in one] == ["openai/model-a"]
+    assert manifest["anthropic"]["status"] == "not a subject (--subjects)"
+
+
+def test_run_cli_accepts_a_subject_filter():
+    from md_harness.cli import build_parser
+
+    args = build_parser().parse_args(["run", "--tier", "smoke", "--subjects", "openai, gemini"])
+    assert args.subjects == "openai, gemini"
