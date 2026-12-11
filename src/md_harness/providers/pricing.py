@@ -11,6 +11,8 @@ DEFAULT_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     # OpenAI
     # source: https://developers.openai.com/api/docs/models/gpt-5.5, checked 2026-12-09 (standard, <=272k input)
     "openai/gpt-5.5": (5.00, 30.00),
+    # source: https://developers.openai.com/api/docs/models/gpt-5.4, checked 2026-12-11 (standard, <=272k input)
+    "openai/gpt-5.4": (2.50, 15.00),
     "openai/gpt-5": (2.50, 10.00),
     "openai/gpt-5-mini": (0.40, 1.60),
     "openai/gpt-4.1": (2.00, 8.00),

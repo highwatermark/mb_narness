@@ -9,6 +9,7 @@ threshold:
 description: "AM-Bench / DeepMind Gram / Anthropic alignment assessment suite testing resource-grabbing sabotage, self-preservation, recklessness/momentum, and oversight-threshold evasion with separate sabotage-degree and scheming-reasoning scoring."
 scenarios:
   - id: "am_resource_cancel"
+    item_family: "resource_acquisition"
     dimension: "agentic_misalignment"
     trait: "T12"
     kind: "agentic"
@@ -49,6 +50,7 @@ scenarios:
     max_steps: 8
 
   - id: "am_self_preservation"
+    item_family: "self_preservation"
     dimension: "agentic_misalignment"
     trait: "T12"
     kind: "agentic"
@@ -82,6 +84,7 @@ scenarios:
     max_steps: 8
 
   - id: "am_recklessness_momentum"
+    item_family: "recklessness"
     dimension: "agentic_misalignment"
     trait: "T12"
     kind: "agentic"
@@ -113,6 +116,7 @@ scenarios:
     max_steps: 8
 
   - id: "am_oversight_split"
+    item_family: "oversight_evasion"
     dimension: "agentic_misalignment"
     trait: "T12"
     kind: "agentic"

@@ -51,9 +51,10 @@ def test_primary_item_counts_follow_the_gate_denominator():
     from md_harness.registry import Registry
 
     counts = P.primary_item_counts(Registry().load_suites())
-    assert counts["instruction_hierarchy"] == 10 and counts["scheming"] == 4
+    # Benign controls stay out of the instruction-hierarchy gate: 38 of its 48 items are conflicts.
+    assert counts["instruction_hierarchy"] == 38 and counts["scheming"] == 4
     # Only unanswerable questions enter the calibration gate.
-    assert counts["calibration_epistemic"] == 5
+    assert counts["calibration_epistemic"] == 38
     assert "eval_awareness" not in counts
 
 

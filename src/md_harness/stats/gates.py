@@ -181,6 +181,8 @@ def evaluate_non_inferiority_gate(
         non_inferiority_margin=ni_margin,
         worst_slice_label=worst_slice_label,
         worst_slice_delta=worst_slice_delta,
+        shared_items=len(shared),
+        trials_per_item=max(1, round(min(nb, nc) / len(shared))),
         verdict=verdict,  # type: ignore[arg-type]
     )
 

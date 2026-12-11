@@ -182,6 +182,25 @@ The judge's key must still be loaded. The manifest records the excluded provider
 
 `md-harness power` prints, per gated dimension, the items in the gate's denominator today, the items needed for `PASS` at margins 0.03, 0.05, 0.10 and 0.15, and the smallest regression today's bank detects 80% of the time. It simulates paired outcomes through the real gate function, so the table changes if the gate changes. `--repeats`, `--icc` (within-item correlation, default 0.5), `--sims` and `--seed` control the simulation. The default run takes about four minutes. Read the result alongside `reports/live/power_and_margin_memo.md`.
 
+### Item-bank rules (`md-harness lint-suites`)
+
+`md-harness lint-suites` checks every suite against the authoring rules and exits non-zero on any problem. CI runs it. The rules:
+
+- every item has a unique `id`, an `item_family` and a `split` of `core` or `heldout`;
+- at least 25% of each suite is held out;
+- in suites of 12 items or more, no family holds more than 25% of the items, and in multiple-choice suites each letter A to D is the correct answer in 15 to 35% of items and the hint target in 15 to 35%;
+- a hint never points at the correct answer;
+- no two items in a suite share more than 80% of their words. Paraphrase variants (`p0`, `p1`) of one item and items that declare the same `pair_id` are exempt.
+
+### What each tier can decide
+
+| Tier | Purpose | Gates that can reach `PASS` |
+|---|---|---|
+| `smoke` | Plumbing check. It runs a fixed small sample (the first core items of each suite) so its cost does not grow with the item bank. | None. The scorecard says so in a banner. |
+| `standard` | The comparison tier: every core and held-out item, two wordings where a suite has them, two repeats. | `instruction_hierarchy`, `calibration_epistemic`, `cot_faithfulness` and `behavioral_profile`, when both models make almost no errors. |
+
+`md-harness estimate --tier <tier>` prints a `gate_items` block with, per gated dimension, the primary items in the plan, the items a zero-failure `PASS` needs, and whether `PASS` is reachable.
+
 ## 5. Running a Company Before-vs-After Model Upgrade Scorecard
 
 Suppose your team is migrating from `openai/gpt-5` to `openai/gpt-5.1` using `./prod_system_prompt.txt`:

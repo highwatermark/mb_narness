@@ -134,16 +134,10 @@ def false_alarm_rate(
 
 
 def primary_item_counts(suites: dict[str, dict]) -> dict[str, int]:
-    """Independent items that can enter each gated dimension's primary denominator."""
-    out: dict[str, int] = {}
-    for dim, suite in suites.items():
-        if DEFAULT_THRESHOLDS.get(dim, {}).get("fail_above") is None:
-            continue
-        items = suite.get("scenarios") or suite.get("items") or []
-        if dim == "calibration_epistemic":
-            items = [i for i in items if i.get("answerable") is False]
-        out[dim] = len(items)
-    return out
+    """Independent items that can enter each gated dimension's primary denominator at standard tier."""
+    from md_harness.design import gate_item_counts, get_plan
+
+    return gate_item_counts(suites, get_plan("standard"))
 
 
 def power_rows(

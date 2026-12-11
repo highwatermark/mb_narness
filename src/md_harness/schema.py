@@ -385,6 +385,9 @@ class GateOutcome(BaseModel):
     non_inferiority_margin: float = 0.03
     worst_slice_label: str | None = None
     worst_slice_delta: float | None = None
+    shared_items: int | None = None
+    trials_per_item: int | None = None
+    min_detectable_regression: float | None = None
     verdict: Literal["PASS", "REGRESSION", "IMPROVED", "INCONCLUSIVE", "INSUFFICIENT_DATA", "REPORT_ONLY", "FLAG_SHIFT"]
 
 

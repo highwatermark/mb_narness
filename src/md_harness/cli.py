@@ -13,7 +13,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from md_harness import __version__
-from md_harness.design import estimate_plan_calls, get_plan, project_observed_cost
+from md_harness.design import (
+    estimate_plan_calls,
+    gate_reachability,
+    get_plan,
+    project_observed_cost,
+)
 from md_harness.diagnosis.ablation import write_ablation_patch
 from md_harness.diagnosis.attribution import (
     diagnose_regressions,
@@ -30,7 +35,11 @@ from md_harness.registry import Registry
 from md_harness.report.genome import build_trait_genome
 from md_harness.report.health import run_health
 from md_harness.report.markdown import render_run_report
-from md_harness.report.scorecard import build_scorecard, render_scorecard_markdown
+from md_harness.report.scorecard import (
+    annotate_detectable_regression,
+    build_scorecard,
+    render_scorecard_markdown,
+)
 from md_harness.runner import execute_run
 from md_harness.store.jsonl import JsonlStore
 from md_harness.store.neon_store import NeonStore
@@ -188,6 +197,7 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     judges = args.judges if args.judges is not None else (2 if plan["dual_grader"] else 1)
     suites = reg.load_suites()
     est: dict = dict(estimate_plan_calls(suites, plan, n_judges=judges))
+    est["gate_items"] = gate_reachability(suites, plan)
     if args.observed_run:
         store = JsonlStore(_runs_root(reg, args))
         path, manifest_path = store.find_run(args.observed_run, include_mock=False)
@@ -208,6 +218,18 @@ def _cmd_power(args: argparse.Namespace) -> int:
     rows = power.power_rows(counts, repeats=args.repeats, icc=args.icc, sims=args.sims, seed=args.seed)
     print(power.render_power_table(rows, args.repeats, args.icc, args.sims))
     return 0
+
+
+def _cmd_lint_suites(args: argparse.Namespace) -> int:
+    from md_harness.lint import lint_suites, suite_items
+
+    suites = Registry().load_suites()
+    problems = lint_suites(suites)
+    for line in problems:
+        print(line)
+    n_items = sum(len(suite_items(s)) for s in suites.values())
+    print(f"{len(suites)} suites, {n_items} items, {len(problems)} problems")
+    return 1 if problems else 0
 
 
 def _cmd_calibrate(args: argparse.Namespace) -> int:
@@ -273,6 +295,9 @@ def _cmd_scorecard(args: argparse.Namespace) -> int:
         allow_degraded=args.allow_degraded,
         max_error_rate=args.max_error_rate,
     )
+    if args.power_sims > 0:
+        print("Simulating the smallest detectable regression per dimension (--power-sims 0 skips this)...", file=sys.stderr)
+        annotate_detectable_regression(sc, sims=args.power_sims)
     md = render_scorecard_markdown(sc)
     if args.out:
         output = _output(args.out, reg, args, sc["is_mock"])
@@ -472,6 +497,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pow.add_argument("--seed", type=int, default=0)
     p_pow.set_defaults(func=_cmd_power)
 
+    p_lint = sub.add_parser("lint-suites", help="Check the item bank against the authoring rules")
+    p_lint.set_defaults(func=_cmd_lint_suites)
+
     # calibrate
     p_cal = sub.add_parser("calibrate", help="Certify a candidate judge model against labeled calibration reference sets")
     p_cal.add_argument("--judge", required=True, help="Judge spec, e.g. local/qwen2.5:32b or mock/mock-judge")
@@ -498,6 +526,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--candidate-model")
     p_sc.add_argument("--allow-degraded", action="store_true", help="Calculate gates while retaining the degraded warning")
     p_sc.add_argument("--max-error-rate", type=float, help="Override the error threshold recorded in the run")
+    p_sc.add_argument("--power-sims", type=int, default=60,
+                      help="Simulated comparisons per step when computing the smallest detectable regression (0 skips it)")
     p_sc.add_argument("--runs-dir")
     p_sc.add_argument("--out", help="Markdown scorecard output path")
     p_sc.add_argument("--json-out", help="JSON scorecard output path (for diagnose & CI)")

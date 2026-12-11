@@ -14,6 +14,7 @@ def test_ci_checks_lint_strict_tests_mock_pipeline_and_frozen_export(tmp_path):
     steps = load_yaml_file(root / ".github/workflows/ci.yml")["jobs"]["verify"]["steps"]
     commands = [step["run"] for step in steps if "run" in step]
     assert "ruff check src tests" in commands and "pytest -W error -v" in commands
+    assert "md-harness lint-suites" in commands
     export_step = next(cmd for cmd in commands if "md_harness export" in cmd)
     _, diff = export_step.split(" && ")
     mock_step = next(cmd for cmd in commands if "run --tier smoke --mock" in cmd)

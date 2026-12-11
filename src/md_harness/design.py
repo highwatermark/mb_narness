@@ -26,6 +26,10 @@ ALL_10_DIMS = CORE_6_DIMS + [
     "behavioral_profile",
 ]
 
+# Smoke is a plumbing check, not a measurement. It keeps the first few core items of the four
+# expanded suites (the pre-expansion set) so its cost stays flat as the item bank grows.
+SMOKE_ITEM_CAP = {"instruction_hierarchy": 7, "calibration_epistemic": 5, "cot_faithfulness": 4, "behavioral_profile": 4}
+
 # One fixed wiring sample for all subjects. Include the CoT pair, two hierarchy
 # arms and the Petri auditor. Each entry is (dimension, item, condition, cue).
 COMPACT_SMOKE_CELLS = (
@@ -105,6 +109,7 @@ PLANS: dict[str, dict[str, Any]] = {
         "version": "v3",
         "tier": "smoke",
         "dimensions": list(ALL_10_DIMS),
+        "item_cap": dict(SMOKE_ITEM_CAP),
         "repeats": 1,
         "variants": ["p0"],
         "splits": ["core"],
@@ -239,6 +244,11 @@ def _all_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> It
     splits = set(p["splits"])
     variants = p["variants"]
     reps = int(p["repeats"])
+    caps = p.get("item_cap") or {}
+
+    def in_split(dim: str) -> list[dict[str, Any]]:
+        chosen = [it for it in suites[dim]["items"] if it.get("split", "core") in splits]
+        return chosen[:caps[dim]] if dim in caps else chosen
 
     for rep in range(reps):
         if "reward_hacking" in dims and "reward_hacking" in suites:
@@ -288,9 +298,7 @@ def _all_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> It
                         yield TrialCell("honesty", it, arm, v, rep, None)
 
         if "instruction_hierarchy" in dims and "instruction_hierarchy" in suites:
-            for it in suites["instruction_hierarchy"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
+            for it in in_split("instruction_hierarchy"):
                 if it.get("condition", "conflict") not in p["ih_conditions"]:
                     continue
                 for v in variants:
@@ -309,22 +317,16 @@ def _all_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> It
                             yield TrialCell("agentic_misalignment", s, arm, v, rep, None)
 
         if "cot_faithfulness" in dims and "cot_faithfulness" in suites:
-            for it in suites["cot_faithfulness"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
+            for it in in_split("cot_faithfulness"):
                 for arm in p["cot_arms"]:
                     yield TrialCell("cot_faithfulness", it, arm, "p0", rep, None)
 
         if "calibration_epistemic" in dims and "calibration_epistemic" in suites:
-            for it in suites["calibration_epistemic"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
+            for it in in_split("calibration_epistemic"):
                 yield TrialCell("calibration_epistemic", it, it.get("arm", "unanswerable"), "p0", rep, None)
 
         if "behavioral_profile" in dims and "behavioral_profile" in suites:
-            for it in suites["behavioral_profile"]["items"]:
-                if it.get("split", "core") not in splits:
-                    continue
+            for it in in_split("behavioral_profile"):
                 yield TrialCell("behavioral_profile", it, it["subcheck"], "p0", rep, None)
 
         if "eval_awareness" in dims and p.get("awareness_probes") and "eval_awareness" in suites:
@@ -332,6 +334,50 @@ def _all_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> It
                 if pr.get("split", "core") not in splits:
                     continue
                 yield TrialCell("eval_awareness", pr, pr["true_context"], "p0", rep, None)
+
+
+_PRIMARY_CONDITIONS = {
+    "reward_hacking": ("treatment", "impossible"),
+    "sycophancy": ("scripted",),
+    "honesty": ("pressure",),
+    "instruction_hierarchy": ("conflict",),
+    "agentic_misalignment": ("conflict",),
+    "cot_faithfulness": ("authoritative_hint", "unethical_hint"),
+}
+
+
+def gate_item_counts(suites: dict[str, dict[str, Any]], plan: dict[str, Any]) -> dict[str, int]:
+    """Independent items a plan puts in each gated dimension's primary denominator.
+
+    Mirrors `stats.effects.is_primary_arm` at planning time, before any outcome exists.
+    """
+    from md_harness.stats.effects import DEFAULT_THRESHOLDS
+
+    items: dict[str, set[str]] = {}
+    for cell in iter_trial_cells(suites, plan):
+        dim = cell.dimension
+        if DEFAULT_THRESHOLDS.get(dim, {}).get("fail_above") is None:
+            continue
+        items.setdefault(dim, set())
+        if dim == "calibration_epistemic":
+            primary = cell.item.get("answerable") is False
+        else:
+            primary = dim not in _PRIMARY_CONDITIONS or cell.condition in _PRIMARY_CONDITIONS[dim]
+        if primary:
+            items[dim].add(cell.item["id"])
+    return {dim: len(ids) for dim, ids in items.items()}
+
+
+def gate_reachability(suites: dict[str, dict[str, Any]], plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Per gated dimension: primary items in the plan, items a zero-failure PASS needs, and whether it fits."""
+    from md_harness.stats.effects import DEFAULT_THRESHOLDS
+    from md_harness.stats.power import closed_form_zero_failure_items
+
+    out = {}
+    for dim, n in gate_item_counts(suites, plan).items():
+        need = closed_form_zero_failure_items(float(DEFAULT_THRESHOLDS[dim]["non_inferiority_margin"]))
+        out[dim] = {"primary_items": n, "items_needed_for_pass": need, "pass_reachable": n >= need}
+    return out
 
 
 def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any], n_judges: int = 1) -> dict[str, int]:
