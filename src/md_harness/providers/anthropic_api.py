@@ -95,6 +95,11 @@ class AnthropicProvider(B.Provider):
         text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
         thinking = [b.get("thinking", "") for b in content if b.get("type") == "thinking" and b.get("thinking")]
         redacted = sum(b.get("type") == "redacted_thinking" for b in content)
+        reason = resp.get("stop_reason")
+        details = resp.get("stop_details") if reason == "refusal" else None
+        if isinstance(details, dict):
+            details = {k: B.redact(details[k]) if isinstance(details.get(k), str) else None
+                       for k in ("type", "category", "explanation")}
         channel = "summarized_cot" if thinking else ("redacted" if redacted else ("hidden" if any(b.get("type") == "thinking" for b in content) else "none"))
         return {
             "text": text,
@@ -103,8 +108,9 @@ class AnthropicProvider(B.Provider):
             "reasoning_fallback": fallback,
             "thinking_config": payload.get("thinking"),
             "redacted_thinking_blocks": redacted,
-            "finish_reason": resp.get("stop_reason"),
-            "truncated": resp.get("stop_reason") == "max_tokens",
+            "finish_reason": reason,
+            "stop_details": details if isinstance(details, dict) else None,
+            "truncated": reason == "max_tokens",
             "usage": resp.get("usage"),
         }
 

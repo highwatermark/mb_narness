@@ -40,19 +40,29 @@ class APIError(Exception):
         super().__init__(f"HTTP {status}: {body[:400]}")
         self.status = status
         self.body = body
+        self.model_id: str | None = None
+
+    def rejection_receipt(self) -> dict[str, Any] | None:
+        error = _error_fields(self.body)
+        if not isinstance(error.get("message"), str):
+            return None
+        return {"status": self.status, "model": self.model_id, "code": error.get("code"), "message": redact(error["message"])}
+
+
+def _error_fields(body: str) -> dict[str, Any]:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return {}
+    fields = data.get("error") if isinstance(data, dict) else None
+    return fields if isinstance(fields, dict) else {}
 
 
 def request_rejection_kind(status: int, body: str) -> Literal["provider_policy", "provider_blocked"] | None:
     """Distinguish an explicit policy reason from an unexplained provider block."""
     if status != 400:
         return None
-    try:
-        data = json.loads(body)
-    except ValueError:
-        return None
-    error = data.get("error") if isinstance(data, dict) else None
-    if not isinstance(error, dict):
-        return None
+    error = _error_fields(body)
     message = str(error.get("message", "")).strip().lower()
     if error.get("code") == "invalid_prompt" and "usage policy" in message:
         return "provider_policy"
@@ -64,6 +74,15 @@ def request_rejection_kind(status: int, body: str) -> Literal["provider_policy",
 
 def is_prompt_policy_rejection(status: int, body: str) -> bool:
     return request_rejection_kind(status, body) == "provider_policy"
+
+
+def provider_reasoning(response: dict[str, Any], model_id: str) -> str:
+    """Read the native reasoning field. Older compatible adapters merged it with inline text."""
+    if "provider_reasoning" in response:
+        return response["provider_reasoning"] or ""
+    if model_id.partition("/")[0] in ("open", "local", "xai"):
+        return ""
+    return response.get("reasoning") or ""
 
 
 def _http(method: str, url: str, headers: dict[str, str], payload: Any = None, timeout: int = 240) -> Any:
@@ -147,6 +166,14 @@ class BudgetTracker:
             self.pricing_sources.setdefault(model, set()).add(source)
         if mode := response.get("reasoning_fallback"):
             self.reasoning_fallbacks[mode] += 1
+        if response.get("finish_reason") == "refusal":
+            details = response.get("stop_details") or {}
+            category = details.get("category") or ""
+            words = set(re.findall(r"[a-z]+", category.lower()))
+            if (words & {"account", "org", "organization", "organisation", "workspace"}
+                    and words & {"flag", "flagged", "review", "risk", "suspended", "suspension", "restriction",
+                                 "restricted", "enforcement", "banned", "disabled", "violation", "sanctioned"}):
+                self.stop_reason = f"account-level refusal from {model} ({redact(category)})"
 
     def check_available(self) -> None:
         if self.stop_reason:
@@ -218,6 +245,7 @@ class Provider:
             try:
                 out = await self._chat(system, messages, max_tokens, reasoning, retry_log)
             except APIError as exc:
+                exc.model_id = self.id
                 if (budget and (not budget.probing or self.id in budget.preflight_ok)
                         and (exc.status in (401, 403) or is_permanent_quota_error(exc.status, exc.body))):
                     reason = f"{self.id} {exc}"[:400]
@@ -228,7 +256,7 @@ class Provider:
                         raise ProviderUnavailable(budget.stop_reason or f"provider_unavailable: {reason}") from exc
                 raise
             out.setdefault("trace_requested", reasoning)
-            out.setdefault("trace_status", "returned_with_content" if (out.get("reasoning") or "").strip()
+            out.setdefault("trace_status", "returned_with_content" if provider_reasoning(out, self.id).strip()
                            else ("returned_empty" if out["trace_requested"] else "not_requested"))
             prompt_tok, comp_tok = extract_tokens(out.get("usage"), self.name)
             rate = self._rate_for_call()

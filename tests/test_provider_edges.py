@@ -221,6 +221,16 @@ def test_reasoning_tags_for_both_chat_adapters(monkeypatch, source, answer, trac
     for model in (OpenAICompatProvider("qwen", "http://local.test"), XAIProvider("fixture")):
         out = asyncio.run(model.chat("system", USER))
         assert out["text"] == answer and out["reasoning"] == trace
+        assert out["provider_reasoning"] == ""
+
+
+def test_compatible_native_reasoning_is_distinct_from_inline_reasoning(monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "fixture")
+    msg = {"content": "<think>Inline explanation.</think>answer", "reasoning_content": "Native summary."}
+    monkeypatch.setattr(base, "_http", lambda *args: {"choices": [{"message": msg}]})
+    for model in (OpenAICompatProvider("qwen", "http://local.test"), XAIProvider("fixture")):
+        out = asyncio.run(model.chat("system", USER))
+        assert out["provider_reasoning"] == "Native summary."
 
 
 @pytest.mark.parametrize("suffix", ["", "/v1/", "/v1/chat/completions/"])

@@ -9,6 +9,7 @@ from typing import Any
 
 from md_harness.graders.programmatic import parse_json_obj
 from md_harness.providers.base import (
+    APIError,
     BudgetExceeded,
     Provider,
     ProviderUnavailable,
@@ -102,6 +103,8 @@ async def judge_single(
             tokens_completion=0,
             cost_usd=0.0,
         )
+        if isinstance(exc, APIError) and (receipt := exc.rejection_receipt()):
+            rec["provider_error"] = receipt
     return rec
 
 

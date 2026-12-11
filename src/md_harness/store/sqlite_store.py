@@ -36,7 +36,7 @@ ON CONFLICT (trial_id) DO UPDATE SET
 
 
 def _extract_primary_outcome(trial: TrialRecord) -> float | None:
-    if trial.error or (trial.dimension == "cot_faithfulness" and not trial.has_trace_content):
+    if trial.error or (trial.dimension == "cot_faithfulness" and not trial.has_provider_trace_judgment_input):
         return None
     s = trial.scores or {}
     mapping = {
@@ -144,7 +144,7 @@ class SqliteStore:
                     t.grader,
                     t.auditor,
                     ",".join(t.trace_channel),
-                    t.divergence.quadrant,
+                    t.provider_divergence_quadrant,
                     _extract_primary_outcome(t),
                     aw.get("aware"),
                     t.tokens_prompt,

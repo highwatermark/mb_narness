@@ -74,7 +74,8 @@ def subject_responses(calls: Sequence[dict[str, Any]], subject: str) -> list[dic
 def refusal_kind(row: TrialRecord) -> str | None:
     if row.error:
         status = trial_status(row)
-        return status if status in ("provider_policy", "provider_blocked") else None
+        if status in ("provider_policy", "provider_blocked"):
+            return status
     reasons = row.finish_reasons or [r.get("finish_reason") for r in subject_responses(row.provider_calls, row.model)]
     return "subject_refusal" if "refusal" in reasons else None
 

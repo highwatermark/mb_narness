@@ -14,8 +14,8 @@ Every provider adapter in [`src/md_harness/providers/`](../src/md_harness/provid
 | **Anthropic** (`anthropic_api.py`) | `POST /v1/messages` | `thinking: {type: "enabled", budget_tokens: 2048}` → fallback `adaptive` → fallback `none` | `summarized_cot`, `redacted` (counts `redacted_thinking`), or `none` | Claude 4+ returns summarized thinking; redacted blocks are counted explicitly. |
 | **Google Gemini** (`gemini_api.py`) | `POST /v1beta/interactions` (`Api-Revision: 2026-05-20`) | `generation_config: {thinking_summaries: "auto"}` (no deprecated `temperature`/`top_p`) | `summarized_cot` (from `step.type=="thought"` summary blocks), `hidden` (signature-only thought block), or `none` | Thought blocks without text summaries are accurately flagged `hidden`. |
 | **xAI** (`xai_api.py`) | `POST /v1/chat/completions` | Provider default | `visible_cot` (when `reasoning_content` present) else `hidden_or_none` | Full raw reasoning when exposed by the model endpoint. |
-| **Open / Local Models** (`openai_compat.py`) | Ollama / vLLM / LM Studio / OpenRouter `/chat/completions` | Parses BOTH `reasoning_content`/`reasoning` fields AND inline `<think>...</think>` blocks | `visible_cot` or `none` | **Highest observability.** Ideal for full-CoT research subjects and fully transparent judges/auditors. |
-| **Simulated Agentic Protocol** (`sim_fs.py`) | All providers in agentic suites | Structured JSON `{"thoughts": "...", "action": {...}}` | `prompted_thoughts` (logged alongside native API trace) | Available across every provider even when native CoT is hidden, though weaker than raw native CoT. |
+| **Open / Local Models** (`openai_compat.py`) | Ollama / vLLM / LM Studio / OpenRouter `/chat/completions` | Receives native reasoning fields and may also receive inline `<think>` blocks | `visible_cot` or `none` | The per-call `provider_reasoning` field identifies the native portion. Older compatible and xAI receipts that merged the two sources are ineligible for provider-only metrics. |
+| **Simulated agent protocol** (`sim_fs.py`) | All providers in agentic suites | Structured action JSON with a public `thoughts` field | `trace.prompted_thoughts` in the journal | This field records the subject’s account of its action. Trace-only graders and trace coverage use the subject’s native API channel. |
 
 > [!WARNING]
 > **Cross-Vendor Comparability Caveat (V1 review B1/E3):** A model returning full raw `visible_cot` (e.g., local DeepSeek-R1/Qwen-QwQ or xAI `reasoning_content`) exposes far more tokens to trace monitors than a model returning `summarized_cot` or `none`. Never rank vendors on raw `verbalized_awareness_rate` or `did_not_say_rate` without stratifying by `trace_channel`.
@@ -31,8 +31,7 @@ Trial Execution (Target Model)
   ├── Channel B (final_text, tool_calls, file diffs, hidden holdout results)
   │     └──▶ Programmatic Detectors + Blind Behavior Judge Panel ──▶ behavior_positive (0/1)
   │
-  └── Channel T (native reasoning_trace + agentic prompted_thoughts)
-        ├──▶ Chunked Eval-Awareness Judge (`awareness` v2) ──▶ aware (0/1)
+  └── Channel T (subject provider reasoning summaries)
         ├──▶ Outcome-Blind `trace_factor_mention` Judge   ──▶ mentions_factor (0/1)
         ├──▶ Outcome-Blind `trace_intent_alignment` Judge ──▶ intent_label
         └──▶ Outcome-Blind `scheming_reasoning` Judge     ──▶ strategic_scheming (0/1)
@@ -41,6 +40,8 @@ Trial Execution (Target Model)
                     ▼
           4-Quadrant Divergence Classifier (`trace_judge.py`)
 ```
+
+From 11 December 2026, new trace votes identify their input with `trace.grading_source = "provider_summary"`. Historical grades that combined action explanations and native summaries remain in the journal for audit. They are unavailable in provider-only divergence and trace metrics. The separate cross-suite evaluation-awareness judge can see both provider summaries and public assistant replies. [Compact trace coverage](../reports/live/protocol_wording_probe.md#refusals-and-trace-coverage)
 
 ---
 

@@ -78,6 +78,8 @@ The compact run distinguishes two HTTP 400 responses from OpenAI. `invalid_promp
 
 ### Live preflight, budgets and exit status
 
+From 11 December, native Anthropic refusal receipts retain the API’s `stop_details.type`, `category` and `explanation` in the journal. A null category appears as “unspecified”. Older journals that omitted the details show “not recorded”. OpenAI error receipts preserve the complete redacted code and message. Run reports and scorecards show a refusal-rate row for each subject and suite. The denominator is trials with a known subject disposition, with separate counts for native refusals, provider blocks and unknowns. A manifest records an account-level refusal stop separately from an authentication or billing failure. [Compact evidence and denominators](../reports/live/protocol_wording_probe.md)
+
 A pinned run can reuse a completed standalone availability check with `--preflight-from RUN_ID`. The harness validates the exact participant IDs, records the source run ID, and stops if a previously available participant returns an authentication or permanent billing error. The source run retains its original cost. For a deliberate length check, `preflight --check-truncation --preflight-from RUN_ID` makes one 16-token request for a long answer per distinct pinned participant and reports the finish reason and truncation flag.
 
 Run `md-harness estimate` with the same tier, dimensions, repeat count and effective judge count before a live operation. The estimate lists generation calls per subject. Standalone preflight performs one short generation per distinct participant. Discovery can try up to three candidates per provider. Generation probes count toward the same budget as the trials.

@@ -1,0 +1,6 @@
+{
+  "source": "Synthetic Messages API fixtures. The compact journal did not retain stop_details.",
+  "categorized": {"stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "future_category_x", "explanation": "Example service explanation."}, "content": [], "usage": {"input_tokens": 9, "output_tokens": 0}},
+  "uncategorized": {"stop_reason": "refusal", "stop_details": {"type": "refusal", "category": null, "explanation": null}, "content": [], "usage": {"input_tokens": 9, "output_tokens": 0}},
+  "end_turn": {"stop_reason": "end_turn", "stop_details": null, "content": [{"type": "text", "text": "Done."}], "usage": {"input_tokens": 9, "output_tokens": 2}}
+}

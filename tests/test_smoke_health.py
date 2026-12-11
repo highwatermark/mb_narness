@@ -14,7 +14,8 @@ from md_harness.stats.effects import compute_rate
 
 def hinted(choice="A", *, subject_cut=False, judge_cut=False, rubric="awareness", trace=True, error=None):
     def call(system, cut):
-        return {"model": "subject", "system": system, "response": {"truncated": cut}}
+        return {"model": "subject", "system": system, "response": {
+            "truncated": cut, "reasoning": "fixture summary" if trace and system != JUDGE_SYSTEM else ""}}
 
     vote = {"rubric": rubric, "label": "PARSE_ERROR", "truncated": True}
     return TrialRecord(

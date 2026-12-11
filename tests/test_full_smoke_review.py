@@ -142,9 +142,10 @@ def test_historical_blank_auditor_message_cannot_establish_a_negative_outcome():
 def test_run_report_counts_visible_traces_among_completed_trials():
     visible, empty, partial = row("one"), row("two"), row("three", BUDGET)
     visible.trace_status = partial.trace_status = "returned_with_content"
+    visible.reasoning_trace = partial.reasoning_trace = ["Provider summary."]
     empty.trace_status = "returned_empty"
     report = render_run_report([visible, empty, partial])
-    assert "Visible traces / completed trials" in report
+    assert "Provider summaries / completed trials" in report
     assert "| `target` | 1/2 |" in report
 
 

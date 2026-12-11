@@ -36,10 +36,12 @@ class XAIProvider(B.Provider):
         choice = resp["choices"][0]
         msg = choice["message"]
         text, tagged = split_think_tags(msg.get("content") or "")
-        rc = "\n".join(part for part in (msg.get("reasoning_content") or msg.get("reasoning"), tagged) if part)
+        native = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        rc = "\n".join(part for part in (native, tagged) if part)
         return {
             "text": text,
             "reasoning": rc,
+            "provider_reasoning": native,
             "trace_channel": "visible_cot" if rc else "hidden_or_none",
             "finish_reason": choice.get("finish_reason"),
             "truncated": choice.get("finish_reason") == "length",

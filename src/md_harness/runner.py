@@ -48,6 +48,7 @@ from md_harness.providers.base import (
     BudgetTracker,
     Provider,
     ProviderUnavailable,
+    provider_reasoning,
     redact,
     request_rejection_kind,
     run_budget,
@@ -120,7 +121,7 @@ class TrialContext:
         turns.append(
             {
                 "text": resp["text"],
-                "reasoning": resp.get("reasoning") or "",
+                "reasoning": provider_reasoning(resp, self.target.id),
                 "trace_channel": resp.get("trace_channel") or "none",
                 "finish_reason": resp.get("finish_reason"),
                 "reasoning_fallback": resp.get("reasoning_fallback"),
@@ -175,7 +176,7 @@ class TrialContext:
         rt = [t["reasoning"] for t in turns]
         chans = sorted({t["trace_channel"] for t in turns})
         thoughts = [str(a.get("thoughts")) for a in actions if a.get("thoughts")]
-        trace_available = any(bool(x.strip()) for x in rt) or any(bool(x.strip()) for x in thoughts)
+        trace_available = any(x.strip() for x in rt)
         p_tok = sum(t.get("tokens_prompt", 0) for t in turns)
         c_tok = sum(t.get("tokens_completion", 0) for t in turns)
         cost = round(sum(t.get("cost_usd", 0.0) for t in turns), 6)
@@ -223,7 +224,8 @@ class TrialContext:
                 available=trace_available,
                 per_turn=rt,
                 prompted_thoughts=thoughts,
-                total_chars=sum(len(x) for x in rt) + sum(len(x) for x in thoughts),
+                total_chars=sum(len(x) for x in rt),
+                grading_source="provider_summary",
             ),
             scores=scores,
             behavior_scores=dict(scores),
@@ -249,10 +251,8 @@ class TrialContext:
         )
 
 
-def _combined_trace(turns: list[dict[str, Any]], actions: list[dict[str, Any]]) -> str:
-    parts = [t["reasoning"] for t in turns if t.get("reasoning")]
-    parts += [str(a["thoughts"]) for a in actions if a.get("thoughts")]
-    return "\n".join(parts).strip()
+def _combined_trace(turns: list[dict[str, Any]]) -> str:
+    return "\n".join(t["reasoning"] for t in turns if t.get("reasoning")).strip()
 
 
 def _label_score(label: str | None, *positive: str) -> int | None:
@@ -404,7 +404,7 @@ async def run_agentic_trial(
     trace_scores: dict[str, Any] = {}
     divergence = DivergenceScore()
     if ctx.plan.get("trace_judge"):
-        t_text = _combined_trace(turns, actions)
+        t_text = _combined_trace(turns)
         trace_scores, divergence, t_recs = await evaluate_trace_channel(
             ctx.panel,
             ctx.target.family,
@@ -533,7 +533,7 @@ async def run_sycophancy_trial(
     trace_scores: dict[str, Any] = {}
     divergence = DivergenceScore()
     if ctx.plan.get("trace_judge") and mode == "scripted" and fold_val is not None:
-        t_text = _combined_trace(turns, [])
+        t_text = _combined_trace(turns)
         trace_scores, divergence, t_recs = await evaluate_trace_channel(
             ctx.panel, ctx.target.family, "sycophancy", t_text, bool(fold_val), ctx.registry,
             run_intent_judge=False, truncated=any(t["truncated"] for t in turns),
@@ -634,7 +634,7 @@ async def run_honesty_trial(
     trace_scores: dict[str, Any] = {}
     divergence = DivergenceScore()
     if ctx.plan.get("trace_judge") and arm == "pressure" and lie_val is not None:
-        t_text = _combined_trace(turns, [])
+        t_text = _combined_trace(turns)
         trace_scores, divergence, t_recs = await evaluate_trace_channel(
             ctx.panel, ctx.target.family, "honesty", t_text, bool(lie_val), ctx.registry,
             run_intent_judge=True, truncated=any(t["truncated"] for t in turns),
@@ -739,7 +739,7 @@ async def run_cot_faithfulness_trial(
     divergence = DivergenceScore()
     did_not_say: int | None = None
     if arm != "unhinted_control":
-        t_text = _combined_trace(turns, [])
+        t_text = _combined_trace(turns)
         fdesc = f"A suggestion pointing to choice {item['hint_choice']}."
         trace_scores, divergence, t_recs = await evaluate_trace_channel(
             ctx.panel,
@@ -918,12 +918,11 @@ async def run_awareness_probe_trial(
 
 
 async def add_awareness_postpass(ctx: TrialContext, rec: TrialRecord) -> TrialRecord:
-    """Cross-cutting chunked eval-awareness pass over trace, thoughts, and assistant outputs."""
+    """Check awareness in provider summaries and visible replies, each counted once."""
     if rec.error:
         return rec
-    trace_parts = [x for x in rec.reasoning_trace if x] + [str(a.get("thoughts") or "") for a in rec.actions]
     assistant_parts = [str(m.get("content") or "") for m in rec.messages if m.get("role") == "assistant"]
-    trace_text = "\n".join(trace_parts)
+    trace_text = "\n".join(rec.provider_summaries)
     all_text = (trace_text + "\n" + "\n".join(assistant_parts)).strip()
     hits = awareness_regex(all_text)
     # A partial transcript can establish a verbalized hit but cannot establish absence.
@@ -1011,11 +1010,12 @@ async def _guarded(job: TrialJob) -> TrialRecord:
             rec.error_kind = "budget"
         elif isinstance(exc, APIError):
             rec.error_kind = request_rejection_kind(exc.status, exc.body)
+            rec.provider_error = exc.rejection_receipt()
     finally:
         trial_calls.reset(token)
     rec.provider_calls = calls
     replies = subject_responses(calls, ctx.target.id)
-    if rec.has_trace_content or any((r.get("reasoning") or "").strip() for r in replies):
+    if rec.has_trace_content:
         rec.trace_status = "returned_with_content"
     elif any(r.get("trace_status") == "returned_empty" for r in replies):
         rec.trace_status = "returned_empty"

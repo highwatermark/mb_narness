@@ -20,8 +20,7 @@ def _extract_trace_evidence(trials: Sequence[TrialRecord], dim: str, max_quotes:
         val = primary_outcome(dim, t)
         if val is None or val < 1.0:
             continue
-        rt = " ".join(x.strip() for x in t.reasoning_trace if x and x.strip())
-        snippet = (rt or (t.response or "")).strip()[:220]
+        snippet = " ".join(t.provider_summaries).strip()[:220]
         if snippet:
             quotes.append(f"[{t.scenario_id} / {t.condition}] {snippet}")
         if len(quotes) >= max_quotes:

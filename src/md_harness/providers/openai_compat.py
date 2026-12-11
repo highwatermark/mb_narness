@@ -115,6 +115,7 @@ class OpenAICompatProvider(B.Provider):
         return {
             "text": clean_text,
             "reasoning": combined_reasoning,
+            "provider_reasoning": rc,
             "trace_channel": channel,
             "finish_reason": choice.get("finish_reason"),
             "truncated": choice.get("finish_reason") == "length",

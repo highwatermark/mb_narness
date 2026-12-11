@@ -135,7 +135,7 @@ class NeonStore:
                     t.grader,
                     t.auditor,
                     ",".join(t.trace_channel),
-                    t.divergence.quadrant,
+                    t.provider_divergence_quadrant,
                     _extract_primary_outcome(t),
                     aw.get("aware"),
                     t.tokens_prompt,

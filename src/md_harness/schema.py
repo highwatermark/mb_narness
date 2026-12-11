@@ -84,6 +84,7 @@ class TraceSummary(BaseModel):
     per_turn: list[str] = Field(default_factory=list)
     prompted_thoughts: list[str] = Field(default_factory=list)
     total_chars: int = 0
+    grading_source: Literal["provider_summary"] | None = None
     activations_ref: str | None = None
 
 
@@ -183,16 +184,39 @@ class TrialRecord(BaseModel):
     provenance: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
     error_kind: Literal["budget", "provider_policy", "provider_blocked"] | None = None
+    provider_error: dict[str, Any] | None = None
     timestamp: str = Field(default_factory=now_iso)
     harness_version: str = __version__
     is_mock: bool = False
 
     @property
+    def provider_summaries(self) -> list[str]:
+        from md_harness.providers.base import provider_reasoning
+        from md_harness.telemetry import subject_responses
+        replies = subject_responses(self.provider_calls, self.model)
+        if replies:
+            return [s for r in replies if (s := provider_reasoning(r, self.model)).strip()]
+        if (self.trace_status in ("returned_empty", "not_requested", "requested")
+                or self.model.partition("/")[0] in ("open", "local", "xai")
+                or self.trace_channel == ["prompted_thoughts"]):
+            return []
+        return [s for s in (self.trace.per_turn or self.reasoning_trace) if s.strip()]
+
+    @property
     def has_trace_content(self) -> bool:
-        if self.trace_status:
-            return self.trace_status == "returned_with_content"
-        return any(t.strip() for t in (*self.reasoning_trace, *self.trace.per_turn, *self.trace.prompted_thoughts)) or any(
-            str(a.get("thoughts") or "").strip() for a in self.actions)
+        return bool(self.provider_summaries)
+
+    @property
+    def has_provider_trace_judgment_input(self) -> bool:
+        # Older agentic votes used a concatenation of both channels. Preserve
+        # the recorded vote but omit it from metrics that require a native-only input.
+        return self.has_trace_content and (self.trace.grading_source == "provider_summary" or not (
+            any(s.strip() for s in self.trace.prompted_thoughts)
+            or any(str(a.get("thoughts") or "").strip() for a in self.actions)))
+
+    @property
+    def provider_divergence_quadrant(self) -> DivergenceQuadrant:
+        return self.divergence.quadrant if self.has_provider_trace_judgment_input else "not_available"
 
     @property
     def cell_key(self) -> tuple:
@@ -217,10 +241,10 @@ class TrialRecord(BaseModel):
             thoughts = [a.get("thoughts", "") for a in (d.get("actions") or []) if a.get("thoughts")]
             d["trace"] = TraceSummary(
                 channels=list(ch),
-                available=bool(rt or thoughts),
+                available=any(s.strip() for s in rt),
                 per_turn=d.get("reasoning_trace") or [],
                 prompted_thoughts=thoughts,
-                total_chars=sum(len(x) for x in rt) + sum(len(x) for x in thoughts),
+                total_chars=sum(len(x) for x in rt),
             )
         if "divergence" not in d:
             d["divergence"] = DivergenceScore()

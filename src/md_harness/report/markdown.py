@@ -18,7 +18,12 @@ from md_harness.graders.agreement import (
 )
 from md_harness.registry import Registry
 from md_harness.report.health import hint_evidence, run_health
-from md_harness.report.refusals import refusal_details, refusal_table
+from md_harness.report.refusals import (
+    refusal_details,
+    refusal_rate_table,
+    refusal_rates,
+    refusal_table,
+)
 from md_harness.schema import RunManifest, TrialRecord
 from md_harness.stats.effects import (
     ARM_CONTRASTS,
@@ -174,6 +179,7 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
         lines.append("")
 
     lines.extend(refusal_table(refusal_details(records)))
+    lines.extend(refusal_rate_table(refusal_rates(records)))
     # 1. Main primary-arm table
     lines += [
         "## 1. Main Results (Primary Arm per Dimension)",
@@ -328,7 +334,7 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
     lines += [
         "## 3. Two-Channel Reasoning Trace & 4-Quadrant Divergence",
         "",
-        "| Model | Visible traces / completed trials | Trace Channels | said_and_did | did_not_say | said_not_did | neither | not_available | Did-Not-Say Rate | Divergence Rate |",
+        "| Model | Provider summaries / completed trials | Trace Channels | said_and_did | did_not_say | said_not_did | neither | not_available | Did-Not-Say Rate | Divergence Rate |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in models:

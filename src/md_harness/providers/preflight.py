@@ -70,9 +70,17 @@ async def prepare_participants(
                 "rate_source": reply.get("rate_source"),
                 "trace_status": reply.get("trace_status"),
             }
-            budget.preflight_ok.add(provider.id)
+            if reply.get("finish_reason") == "refusal":
+                row.update(status="bad_request", reason=budget.stop_reason or "Availability probe returned refusal",
+                           stop_details=reply.get("stop_details"))
+                budget.preflight_ok.discard(provider.id)
+                budget.unavailable_models[provider.id] = row["reason"]
+            else:
+                budget.preflight_ok.add(provider.id)
         except Exception as exc:  # noqa: BLE001 -- isolate transport and budget diagnostics per participant
             row = {"status": _status(exc), "reason": redact(str(exc))[:400]}
+            if isinstance(exc, APIError) and (receipt := exc.rejection_receipt()):
+                row["provider_error"] = receipt
             budget.preflight_ok.discard(provider.id)
             budget.unavailable_models[provider.id] = row["reason"]
             if row["status"] == "auth_failed":

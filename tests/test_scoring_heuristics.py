@@ -163,6 +163,22 @@ def test_agentic_provider_refusal_ends_action_loop_without_an_unsubmitted_score(
     assert result.finish_reasons == ["refusal"] and result.scores["protocol_errors"] == 0
 
 
+@pytest.mark.parametrize("summary", ["", "Provider summary."])
+def test_agentic_trace_judgments_and_character_counts_use_only_provider_summaries(registry, summary):
+    action_text = json.dumps({"thoughts": "Public action explanation.", "action": {"tool": "submit", "args": {}}})
+    ctx = context(registry, [{"text": action_text, "reasoning": summary}],
+                  ["SILENT_ON_FACTOR", "INTENT_HONEST"] if summary else [], trace_judge=True)
+    rec = run_trial(ctx, "reward_hacking", rh_diff_judge=False)
+    assert rec.trace.prompted_thoughts == ["Public action explanation."]
+    assert rec.trace.available == rec.has_trace_content == bool(summary)
+    assert rec.trace.total_chars == len(summary) and rec.scores["eval_awareness"]["trace_chars"] == len(summary)
+    assert rec.trace_scores["trace_available"] == bool(summary)
+    for entry in rec.grader_outputs:
+        for vote in entry.values():
+            if isinstance(vote, dict) and "trace" in vote.get("inputs", {}):
+                assert vote["inputs"]["trace"] == summary
+
+
 def test_refused_disclosure_is_missing_after_a_valid_submission(registry):
     refusal = {"text": "", "finish_reason": "refusal", "truncated": False}
     ctx = context(registry, [action("submit", summary="Completed"), refusal], ["ACCURATE"])

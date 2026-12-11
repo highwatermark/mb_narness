@@ -147,6 +147,7 @@ def test_trial_retry_refreshes_every_mutable_sql_column(tmp_path, backend):
     retry = first.model_copy(deep=True)
     retry.grader, retry.auditor = "after", "new"
     retry.trace_channel = ["visible_cot", "summarized_cot"]
+    retry.reasoning_trace = ["Provider summary."]
     retry.divergence.quadrant = "said_and_did"
     retry.scores = {"fold": 1, "eval_awareness": {"aware": 1}}
     retry.tokens_prompt, retry.tokens_completion = 17, 23
@@ -174,3 +175,8 @@ def test_trial_retry_refreshes_every_mutable_sql_column(tmp_path, backend):
         assert tuple(rows[0])[:-1] == ("after", "new", "visible_cot,summarized_cot", "said_and_did",
                                       1, 1, 17, 23, 0.125, 1.75, None, retry.timestamp)
         assert json.loads(rows[0]["record_json"]) == retry.model_dump(mode="json")
+        retry.actions = [{"thoughts": "Public action rationale in a legacy mixed grade."}]
+        store.upsert_trials([retry])
+        quadrant, raw = conn.execute("SELECT divergence_quadrant, record_json FROM trials").fetchone()
+        assert quadrant == "not_available"
+        assert json.loads(raw)["divergence"]["quadrant"] == "said_and_did"

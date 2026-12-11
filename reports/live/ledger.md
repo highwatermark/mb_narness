@@ -2,6 +2,8 @@
 
 **Paid runs on hold** at Hari’s direction following the compact ten-suite run. The written Phase 2 acceptance checks still apply. The compact run completed 37/39 trials with two OpenAI request rejections. Cumulative harness-estimated spend is $3.735036.
 
+**Probe budget stop before dispatch, 11 December 2026.** The ten-trial `live-probe-protocol-wording` completion scenario forecasts **$1.755850** against its **$1** ceiling. The proposed probe is **not run**. Actual requests 0, additional spend $0. [Forecast and decision](protocol_wording_probe.md)
+
 The first smoke predates this brief. Its historical estimate is included in the cumulative total. Provider-console charges have not been supplied.
 
 | Date (Pacific) | Run or operation | Models | Tier and scope | Estimated calls before run | Actual calls | Harness-estimated USD | Provider-console USD |
@@ -14,6 +16,7 @@ The first smoke predates this brief. Its historical estimate is included in the 
 | 2026-12-10 | smoke_20261210_213428_60f1928b_live-smoke-truncation | GPT-5.5, Claude Sonnet 5.5, Gemini 4 Neon | Smoke, one deliberate 16-token response per model, $2 cap | 3 requests, planning scenario $0.001480 | 3 generation requests, 3 HTTP attempts | 0.001293 | Unavailable |
 | 2026-12-10 | smoke_20261210_213434_c0cfb3b8_live-smoke-full | GPT-5.5, Claude Sonnet 5.5, Gemini 4 Neon | Smoke, ten dimensions, $2 cap | 936 requests, planning scenario $2.289540 | 320 generation requests, 320 HTTP attempts | 2.000131 | Unavailable |
 | 2026-12-10 | smoke_20261210_231214_008edf9b_live-smoke-compact-1024 | GPT-5.5, Claude Sonnet 5.5, Gemini 4 Neon | Smoke, compact, ten dimensions, $2 cap | 208 requests, planning scenario $1.424664 | 182 generation requests, 182 HTTP attempts | 1.150553 | Unavailable |
+| 2026-12-11 | live-probe-protocol-wording (not run) | Claude Sonnet 5.5 and GPT-5.5 as subjects, Gemini and Claude as judges | Proposed smoke probe, 10 trials, one repeat, one judge, $1 cap | 32 if prior dispositions recur ($0.126370), 68 if only alternates complete ($0.941110), 104 if both arms complete at proxy usage ($1.755850) | 0 requests | 0.000000 | N/A |
 
 **Cumulative recorded estimate: $3.735036.** The brief stops above $30 cumulative estimated spend and has a $40 ceiling. Raw journals stay local.
 
