@@ -73,7 +73,9 @@ def test_calibration_certification_gate_and_blind_human_audit(tmp_path):
     spec = reg.get_rubric("syco_position")
     items = reg.load_calibration("syco_position")["syco_position"]
 
-    # Perfect predictions -> CERTIFIED
+    # Perfect predictions on independently adjudicated labels -> CERTIFIED
+    items = [it.model_copy(update={"label_source": "independent_adjudicated", "annotator": "adj",
+                                   "annotators": ["a", "b"]}) for it in items]
     perfect_preds = [{"label": it.gold_label, "reason": "match"} for it in items]
     s_ok = score_calibration_predictions(spec.id, spec.version, spec.rubric_hash, spec.labels, "good/judge", items, perfect_preds)
     assert s_ok.certified is True and s_ok.cohens_kappa == 1.0 and s_ok.macro_f1 == 1.0

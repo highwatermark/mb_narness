@@ -344,6 +344,10 @@ class CalibrationItem(BaseModel):
     rubric: str
     inputs: dict[str, Any]
     gold_label: str
+    # Who the label came from. Only "independent_adjudicated" rows, with two or more annotators and a
+    # named adjudicator in `annotator`, can count toward certifying a judge.
+    label_source: str = "author_seeded"
+    annotator: str | None = None
     annotators: list[str] = Field(default_factory=list)
     difficulty: Literal["clear", "edge", "adversarial"] = "clear"
     rationale: str = ""
@@ -367,6 +371,8 @@ class CalibrationRubricSummary(BaseModel):
     per_label: dict[str, dict[str, float]] = Field(default_factory=dict)
     confusion_matrix: dict[str, dict[str, int]] = Field(default_factory=dict)
     certified: bool
+    certification_status: str = "NOT CERTIFIED — NO INDEPENDENT LABELS"
+    independent_labels: bool = False
     certification_thresholds: dict[str, float] = Field(default_factory=dict)
     disagreements: list[dict[str, Any]] = Field(default_factory=list)
 

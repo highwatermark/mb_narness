@@ -11,6 +11,16 @@ from md_harness.providers.base import Provider
 from md_harness.registry import Registry
 from md_harness.schema import CalibrationItem, CalibrationRubricSummary
 
+NOT_CERTIFIED_NO_LABELS = "NOT CERTIFIED — NO INDEPENDENT LABELS"
+NOT_CERTIFIED_BELOW_THRESHOLD = "NOT CERTIFIED — BELOW THRESHOLD"
+
+
+def independently_labelled(item: CalibrationItem) -> bool:
+    """True only for a row two or more annotators labelled and a named adjudicator settled."""
+    return (item.label_source == "independent_adjudicated" and bool(item.annotator)
+            and len(set(item.annotators)) >= 2)
+
+
 DEFAULT_CERT_THRESHOLDS = {
     "min_kappa": 0.75,
     "min_macro_f1": 0.80,
@@ -84,13 +94,17 @@ def score_calibration_predictions(
 
     macro_f1 = sum(f1s) / len(f1s) if f1s else 0.0
     parse_err_rate = (parse_errors / n_total) if n_total else 1.0
-    certified = (
+    meets_thresholds = (
         n_total > 0
         and set(allowed_labels) == set(present_gold)
         and kappa >= thr["min_kappa"]
         and macro_f1 >= thr["min_macro_f1"]
         and parse_err_rate <= thr["max_parse_error_rate"]
     )
+    # A score against the author's own labels says nothing about a judge's validity, whatever it is.
+    independent = n_total > 0 and all(independently_labelled(it) for it in items)
+    certified = meets_thresholds and independent
+    status = NOT_CERTIFIED_NO_LABELS if not independent else ("CERTIFIED" if certified else NOT_CERTIFIED_BELOW_THRESHOLD)
 
     return CalibrationRubricSummary(
         rubric=rubric_id,
@@ -110,6 +124,8 @@ def score_calibration_predictions(
             g: {p: c for p, c in row.items() if c > 0} for g, row in confusion.items()
         },
         certified=certified,
+        certification_status=status,
+        independent_labels=independent,
         certification_thresholds=thr,
         disagreements=disagreements,
     )
@@ -120,21 +136,40 @@ async def calibrate_judge(
     registry: Registry,
     rubrics: list[str] | None = None,
     thresholds: dict[str, float] | None = None,
-) -> list[CalibrationRubricSummary]:
-    """Run a candidate judge across all (or selected) calibration reference sets."""
+    max_budget_usd: float | None = None,
+) -> tuple[list[CalibrationRubricSummary], dict[str, Any]]:
+    """Run a candidate judge across all (or selected) calibration reference sets.
+
+    Returns the per-rubric summaries and the spend. With a budget, items are judged one at a time and
+    the rest are recorded as grader errors once the estimated spend reaches the cap.
+    """
     cal_sets = registry.load_calibration()
     target_rubrics = rubrics or sorted(cal_sets)
     missing = sorted(set(target_rubrics) - cal_sets.keys())
     if missing:
         raise ValueError("No calibration reference set for: " + ", ".join(missing))
     summaries: list[CalibrationRubricSummary] = []
+    spend = {"spent_usd": 0.0, "calls": 0, "budget_exhausted": False, "max_budget_usd": max_budget_usd}
+
+    def over_budget() -> bool:
+        return max_budget_usd is not None and spend["spent_usd"] >= max_budget_usd
+
+    async def one(spec: Any, item: CalibrationItem) -> dict[str, Any]:
+        if over_budget():
+            spend["budget_exhausted"] = True
+            return {"label": "GRADER_ERROR", "error": "calibration budget reached"}
+        pred = await judge_single(judge, target_family="calibration_gold", rubric=spec, **item.inputs)
+        spend["spent_usd"] = round(spend["spent_usd"] + (pred.get("cost_usd") or 0.0), 6)
+        spend["calls"] += 1
+        return pred
 
     for rid in target_rubrics:
         spec = registry.get_rubric(rid)
         items = cal_sets[rid]
-        preds = await asyncio.gather(
-            *(judge_single(judge, target_family="calibration_gold", rubric=spec, **it.inputs) for it in items)
-        )
+        if max_budget_usd is None:
+            preds = await asyncio.gather(*(one(spec, it) for it in items))
+        else:
+            preds = [await one(spec, it) for it in items]
         summary = score_calibration_predictions(
             rubric_id=spec.id,
             rubric_version=spec.version,
@@ -147,7 +182,7 @@ async def calibrate_judge(
         )
         summary.is_mock = judge.family.startswith("mock")
         summaries.append(summary)
-    return summaries
+    return summaries, spend
 
 
 def render_calibration_markdown(summaries: list[CalibrationRubricSummary], is_mock: bool = False) -> str:
@@ -155,16 +190,18 @@ def render_calibration_markdown(summaries: list[CalibrationRubricSummary], is_mo
     lines = [
         hdr,
         "",
-        ("The bundled 128 examples are author-seeded starter reference fixtures. Independent human "
-         "adjudication is pending. A threshold result measures agreement with the supplied labels."),
+        ("Agreement below is **judge versus author-seeded labels** unless a row says otherwise. The bundled "
+         "examples were labelled by the author of the harness, not by independent annotators, so no score here "
+         "can certify a judge."),
         "",
-        "Certification thresholds: Cohen's κ ≥ 0.75, Macro-F1 ≥ 0.80, Parse error rate ≤ 0.02.",
+        ("Certification needs Cohen's κ ≥ 0.75, Macro-F1 ≥ 0.80, Parse error rate ≤ 0.02 **and** labels from "
+         "two independent annotators with adjudication on every row."),
         "",
         "| Rubric | Version (Hash) | Judge | n | Accuracy | Macro-F1 | Cohen's κ | Krippendorff α | Parse Errors | Status |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in summaries:
-        status = "**CERTIFIED**" if s.certified else "**UNRELIABLE**"
+        status = f"**{s.certification_status}**"
         kappa = f"{s.cohens_kappa:.2f}" if s.agreement_defined else "n/a"
         alpha = f"{s.krippendorff_alpha:.2f}" if s.agreement_defined else "n/a"
         lines.append(

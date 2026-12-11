@@ -156,6 +156,8 @@ def import_and_score_human_audit(
                 rubric=rubric,
                 inputs=inputs,
                 gold_label=str(h_lab).upper(),
+                label_source="single_annotator_audit",
+                annotator=row.get("annotator"),
                 annotators=[row["annotator"]] if row.get("annotator") else [],
                 difficulty="edge" if reason == "grader_disagreement" else "clear",
                 rationale=row.get("human_rationale") or "",
@@ -178,3 +180,31 @@ def import_and_score_human_audit(
             "cohens_kappa": round(kappa, 4) if math.isfinite(kappa) else None,
         }
     return {"rubrics": metrics, "promoted_to_calibration": promoted}
+
+
+def build_calibration_packet(registry: Registry, out_dir: str | Path, seed: int = 7) -> dict[str, int]:
+    """Write one blinded, shuffled annotation file per rubric and a coordinator key.
+
+    Annotators get the item inputs only. The seeded label, its rationale, the difficulty tag and the
+    original item id stay in `coordinator_key.json`, which must not be given to annotators.
+    """
+    import hashlib
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    key: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {}
+    for rubric, items in sorted(registry.load_calibration().items()):
+        rows = []
+        for item in items:
+            annotation_id = "ann_" + hashlib.sha256(f"{seed}:{item.item_id}".encode()).hexdigest()[:10]
+            key[annotation_id] = {"item_id": item.item_id, "rubric": rubric, "seeded_label": item.gold_label,
+                                  "label_source": item.label_source, "difficulty": item.difficulty}
+            rows.append({"annotation_id": annotation_id, "rubric": rubric, "inputs": item.inputs,
+                         "label": None, "rationale": None, "annotator": None, "date": None})
+        rows.sort(key=lambda row: row["annotation_id"])  # hash order: stable and unrelated to the label
+        (out / f"{rubric}.jsonl").write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+        counts[rubric] = len(rows)
+    (out / "coordinator_key.json").write_text(json.dumps(key, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return counts

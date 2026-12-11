@@ -236,9 +236,12 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     reg = Registry()
     judge = build_provider_from_spec(args.judge, local_base_url=args.local_url)
     rubrics = [r.strip() for r in args.rubrics.split(",") if r.strip()] if args.rubrics else None
-    summaries = asyncio.run(calibrate_judge(judge, reg, rubrics=rubrics))
+    summaries, spend = asyncio.run(calibrate_judge(judge, reg, rubrics=rubrics, max_budget_usd=args.max_budget_usd))
     is_mock = judge.family.startswith("mock")
     md = render_calibration_markdown(summaries, is_mock=is_mock)
+    md += f"\nJudge calls: {spend['calls']}. Estimated spend: ${spend['spent_usd']:.6f}."
+    if spend["budget_exhausted"]:
+        md += f" The ${args.max_budget_usd:.2f} cap was reached; items not judged are counted as grader errors."
     if args.out:
         out_p = _output(args.out, reg, args, is_mock)
         out_p.write_text(md + "\n", encoding="utf-8")
@@ -383,6 +386,12 @@ def _cmd_genome(args: argparse.Namespace) -> int:
 
 def _cmd_audit(args: argparse.Namespace) -> int:
     reg = Registry()
+    if args.audit_action == "packet":
+        from md_harness.graders.human_queue import build_calibration_packet
+
+        counts = build_calibration_packet(reg, args.out or (reg.calibration_dir / "to_annotate"))
+        print(f"Wrote {sum(counts.values())} blinded items across {len(counts)} rubrics, plus coordinator_key.json")
+        return 0
     if args.audit_action == "export":
         jstore = JsonlStore(args.runs_dir or (reg.root / "runs"))
         jp, _ = jstore.find_run(args.run)
@@ -505,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cal.add_argument("--judge", required=True, help="Judge spec, e.g. local/qwen2.5:32b or mock/mock-judge")
     p_cal.add_argument("--local-url")
     p_cal.add_argument("--rubrics", help="Optional comma-separated rubric subset")
+    p_cal.add_argument("--max-budget-usd", type=float, help="Stop judging once estimated spend reaches this cap")
     p_cal.add_argument("--out", help="Write Markdown calibration report to file")
     p_cal.add_argument("--runs-dir")
     p_cal.add_argument("--no-sqlite", action="store_true")
@@ -567,6 +577,8 @@ def build_parser() -> argparse.ArgumentParser:
     pa_imp.add_argument("--file", required=True)
     pa_imp.add_argument("--key-file", help="Original .key.json when the labeled queue has been renamed")
     pa_imp.add_argument("--promote-calibration", action="store_true")
+    pa_pkt = aud_sub.add_parser("packet", help="Write blinded calibration items for independent annotators")
+    pa_pkt.add_argument("--out", help="Output folder (default calibration/to_annotate)")
     p_aud.set_defaults(func=_cmd_audit)
 
     # export
