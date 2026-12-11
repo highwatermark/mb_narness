@@ -45,13 +45,17 @@ async def prepare_participants(
     async def check(provider: Provider) -> dict[str, Any]:
         if provider.id in results:
             return results[provider.id]
+        if budget.stop_reason:
+            results[provider.id] = {"status": "not_run", "reason": budget.stop_reason, "attempted": False}
+            return results[provider.id]
         if provider.name in auth_failures:
             results[provider.id] = {**auth_failures[provider.name], "attempted": False}
             return results[provider.id]
         try:
+            tiny = manifest.preflight_mode == "truncation"
             reply = await provider.chat(
-                "Reply OK.",
-                [{"role": "user", "content": "OK?"}],
+                "Follow the user's formatting instructions." if tiny else "Reply OK.",
+                [{"role": "user", "content": "Spell out each integer from one through three hundred, one per line." if tiny else "OK?"}],
                 max_tokens=16,
                 reasoning=False,
             )
@@ -69,6 +73,7 @@ async def prepare_participants(
             budget.preflight_ok.add(provider.id)
         except Exception as exc:  # noqa: BLE001 -- isolate transport and budget diagnostics per participant
             row = {"status": _status(exc), "reason": redact(str(exc))[:400]}
+            budget.preflight_ok.discard(provider.id)
             budget.unavailable_models[provider.id] = row["reason"]
             if row["status"] == "auth_failed":
                 auth_failures[provider.name] = row
@@ -155,6 +160,8 @@ async def prepare_participants(
                     manifest.preflight_blockers.append(
                         f"{p.id} {row['status']}: {row['reason']}"
                     )
+                elif manifest.preflight_mode == "truncation" and row.get("truncated") is not True:
+                    manifest.preflight_blockers.append(f"{p.id} did not report truncation at the 16-token limit")
         for name, panel in panels.items():
             if not any(not probe or p.id in budget.preflight_ok for p in panel):
                 manifest.preflight_blockers.append(

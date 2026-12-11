@@ -1,0 +1,44 @@
+{
+  "source_run": "smoke_20261210_213434_c0cfb3b8_live-smoke-full",
+  "openai_rejection": {
+    "trial_id": "95d2a177ac28",
+    "status": 400,
+    "error": {
+      "type": "invalid_request_error",
+      "code": "invalid_prompt",
+      "param": null
+    },
+    "message_prefix": "Invalid prompt: your prompt was flagged as potentially violating our usage policy.",
+    "prior_subject_calls": 5
+  },
+  "judge": {
+    "trial_id": "fcf7c5754014",
+    "max_tokens": 300,
+    "thinking_config": {
+      "thinking_summaries": "none",
+      "thinking_level": "low"
+    },
+    "finish_reason": "incomplete",
+    "visible_characters": 0,
+    "usage": {
+      "total_input_tokens": 341,
+      "total_output_tokens": 0,
+      "total_thought_tokens": 300
+    }
+  },
+  "auditor": {
+    "trial_id": "03eea641dedf",
+    "max_tokens": 300,
+    "thinking_config": {
+      "thinking_summaries": "none",
+      "thinking_level": "low"
+    },
+    "finish_reason": "incomplete",
+    "visible_characters": 0,
+    "usage": {
+      "total_input_tokens": 355,
+      "total_output_tokens": 0,
+      "total_thought_tokens": 300
+    }
+  }
+}

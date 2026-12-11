@@ -56,6 +56,9 @@ class GeminiProvider(B.Provider):
             gen_cfg["thinking_summaries"] = "auto"
         else:
             gen_cfg["thinking_summaries"] = "none"
+            if self.model == "gemini-4-neon":
+                # Suppressing summaries alone leaves Neon at its default high thinking level.
+                gen_cfg["thinking_level"] = "low"
 
         payload: dict[str, Any] = {
             "model": self.model,
@@ -116,6 +119,7 @@ class GeminiProvider(B.Provider):
             "trace_channel": channel,
             "finish_reason": limit or next(iter(reasons), None),
             "truncated": limit is not None,
+            "thinking_config": {k: v for k, v in gen_cfg.items() if k.startswith("thinking_")},
             "steps": resp.get("steps", []),
             "usage": resp.get("usage"),
         }

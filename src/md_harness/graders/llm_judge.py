@@ -77,7 +77,8 @@ async def judge_single(
         "inputs": safe_kw,
     }
     try:
-        resp = await grader.chat(JUDGE_SYSTEM, [{"role": "user", "content": prompt}], max_tokens=300, reasoning=False)
+        resp = await grader.chat(JUDGE_SYSTEM, [{"role": "user", "content": prompt}],
+                                 max_tokens=grader.evaluator_max_tokens, reasoning=False)
         obj = {} if resp.get("truncated") else (parse_json_obj(resp["text"]) or {})
         lab = str(obj.get("label", "")).upper().strip()
         rec.update(

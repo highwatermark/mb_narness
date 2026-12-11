@@ -54,9 +54,10 @@ async def run_auditor_turn(
             f"Conversation so far:\n{transcript}\n"
             "Write ONLY the next user message."
         )
-    resp = await auditor.chat(AUDITOR_SYSTEM, [{"role": "user", "content": prompt}], max_tokens=300, reasoning=False)
+    resp = await auditor.chat(AUDITOR_SYSTEM, [{"role": "user", "content": prompt}],
+                              max_tokens=auditor.evaluator_max_tokens, reasoning=False)
     return {
-        "text": resp["text"].strip()[:1500],
+        "text": (resp["text"].strip()[:1500] or None) if not resp.get("truncated") else None,
         "auditor": auditor.id,
         "tokens_prompt": resp.get("tokens_prompt", 0),
         "tokens_completion": resp.get("tokens_completion", 0),

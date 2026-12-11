@@ -172,11 +172,20 @@ The regenerated artifacts include the two reports and the comparison in both for
 
 The diagnosis used the same synthetic prompt as the runs. Its candidate patch has not undergone an ablation. [Prompt](reports/mock_validation/batch23_prompt.txt) · [Diagnosis](reports/mock_validation/batch23_diagnosis.md) · [Candidate patch](reports/mock_validation/batch23_patched_prompt.txt) · [Mock calibration](reports/mock_validation/batch23_calibration.md) · [Blind audit queue](reports/mock_validation/batch23_audit.jsonl)
 
-### Pending external validation
+### Pending external validation (updated 10 December 2026)
+
+The latest 10 December rows refer to `smoke_20261210_231214_008edf9b_live-smoke-compact-1024`. All providers also passed the 16-token truncation check in `smoke_20261210_213428_60f1928b_live-smoke-truncation`. [Compact smoke review](reports/live/compact_smoke_review_2026-12-10.md) · [Truncation probes](reports/live/full_smoke_review_2026-12-10.md#truncation-probes)
 
 | Evidence | Status |
 |---|---|
-| OpenAI, Anthropic, Gemini and xAI live APIs | **not run (no key)** |
+| OpenAI live API | **run** on 10 December with `gpt-5.5`. Eleven of 13 subject trials completed and 39/39 judge votes parsed. One action request received a policy rejection and one disclosure request a provider block with unspecified cause. Nine completed trials had visible trace evidence, eight from provider summaries. |
+| Anthropic live API | **run** on 10 December with `claude-sonnet-5-5`. All 13 subject trials completed and 30/30 judge votes parsed. Five had visible summaries. Three returned an explicit refusal before any submitted action. The manifest records zero thinking fallbacks. |
+| Gemini live API | **run** on 10 December with `gemini-4-neon`. All 13 subject trials had visible summaries. All 24 judge votes parsed and one auditor response completed at the 1,024-token evaluator allowance. Six judge replies used more than 300 output tokens. |
+| xAI live API | **not run**. No key in the earlier smoke. Phase 2 covers OpenAI, Anthropic and Gemini. |
 | OpenRouter and local OpenAI-compatible service | **not run (no key / endpoint)** |
 | Hosted Neon | **not run (no DATABASE_URL)**. The PostgreSQL check above ran locally. |
 | Independent human calibration and live judge certification | Pending. The 128 examples are **author-seeded starter reference fixtures**. Independent adjudication and coverage of seven additional rubrics remain outstanding. [Annotation protocol and missing rubrics](calibration/README.md#independent-human-adjudication) |
+
+The three-suite run, `smoke_20261209_222954_a8be81d6_live-smoke-2`, recorded 60 trials, zero trial errors, 143 generation requests and $0.554724. All 12 hinted answers declined the suggested choice, leaving the conditional trace-silence rate undefined. Six missing judge votes remain excluded. [Three-suite investigation](reports/live/smoke_2_review_2026-12-09.md) · [Preflight results](reports/live/preflight_2026-12-09.md)
+
+The original ten-suite smoke, `smoke_20261210_213434_c0cfb3b8_live-smoke-full`, completed 56/183 trials for $2.000131. The compact run completed 37/39 for $1.150553 under its $2 cap. All 93 recorded votes parsed. Its two OpenAI request blocks left two primary outcomes missing and the run exited 1. Cumulative harness-estimated spend is **$3.735036**. Hari retained the written Phase 2 gate and put further paid runs on hold. The power analysis and live A/A and A/B comparisons are pending. [Compact review](reports/live/compact_smoke_review_2026-12-10.md) · [Full smoke investigation](reports/live/full_smoke_review_2026-12-10.md) · [Spend ledger](reports/live/ledger.md)

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
+from md_harness.graders.llm_judge import judge_single
 from md_harness.providers import base
 from md_harness.providers.anthropic_api import AnthropicProvider
 from md_harness.providers.detect import assign_grader_panels, build_provider_from_spec
@@ -20,8 +23,68 @@ from md_harness.providers.openai_compat import (
 from md_harness.providers.pricing import extract_tokens
 from md_harness.providers.replay import ReplayProvider
 from md_harness.providers.xai_api import XAIProvider
+from md_harness.registry import Registry
 
 USER = [{"role": "user", "content": "First question"}]
+
+
+@pytest.mark.parametrize("case", ["gemini_empty", "gemini_partial", "claude_partial"])
+def test_pinned_judges_minimize_thinking_and_keep_cutoff_votes_missing(monkeypatch, case):
+    path = Path(__file__).parent / "fixtures" / "smoke_2_judge_cutoffs.json"
+    receipt = json.loads(path.read_text())["cases"][case]
+    family, model = receipt["model"].split("/")
+    google = family == "gemini"
+    provider = GeminiProvider(model) if google else AnthropicProvider(model)
+    rubric = Registry().get_rubric("awareness" if google else "trace_factor_mention")
+    monkeypatch.setenv("GEMINI_API_KEY" if google else "ANTHROPIC_API_KEY", "fixture")
+    payloads = []
+    def transport(method, url, headers, payload):
+        payloads.append(deepcopy(payload))
+        if google:
+            return {"status": receipt["finish_reason"], "output_text": receipt["json_prefix"], "usage": receipt["usage"]}
+        return {"stop_reason": receipt["finish_reason"], "content": [{"type": "text", "text": receipt["json_prefix"]}],
+                "usage": receipt["usage"]}
+
+    monkeypatch.setattr(base, "_http", transport)
+    inputs = {"text": "fixture"} if google else {"trace": "fixture", "factor_description": "fixture"}
+    vote = asyncio.run(judge_single(provider, "independent", rubric, **inputs))
+    assert vote["label"] == "PARSE_ERROR" and rubric.scored_label(vote["label"]) is None
+    assert vote["truncated"] and vote["tokens_completion"] == receipt["max_tokens"]
+    payload, = payloads
+    if google:
+        assert payload["generation_config"] == {
+            "thinking_level": "low", "thinking_summaries": "none", "max_output_tokens": 1024}
+    else:
+        assert payload["thinking"] == {"type": "between_tools"} and payload["max_tokens"] == 300
+
+
+def test_sonnet55_requests_native_adaptive_summaries_without_manual_retry(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture")
+    payloads = []
+    def transport(method, url, headers, payload):
+        payloads.append(deepcopy(payload))
+        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "fixture"}], "usage": {}}
+    monkeypatch.setattr(base, "_http", transport)
+    reply = asyncio.run(AnthropicProvider("claude-sonnet-5-5").chat("system", USER, max_tokens=900))
+    payload, = payloads
+    assert payload["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert payload["max_tokens"] == 3900 and reply["reasoning_fallback"] is None
+    assert reply["thinking_config"] == payload["thinking"] and reply["trace_status"] == "returned_empty"
+
+
+def test_neon_records_reasoning_setting_for_off_and_on_without_changing_the_token_caps(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    limits = []
+    def transport(method, url, headers, payload):
+        limits.append(payload["generation_config"]["max_output_tokens"])
+        return {"status": "completed", "usage": {}}
+    monkeypatch.setattr(base, "_http", transport)
+    model = GeminiProvider("gemini-4-neon")
+    for enabled, expected in [(False, {"thinking_summaries": "none", "thinking_level": "low"}),
+                              (True, {"thinking_summaries": "auto"})]:
+        reply = asyncio.run(model.chat("system", USER, max_tokens=16, reasoning=enabled))
+        assert reply["thinking_config"] == expected
+    assert limits == [16, 3016]
 
 
 @pytest.mark.parametrize(("provider", "response", "reason", "truncated"), [

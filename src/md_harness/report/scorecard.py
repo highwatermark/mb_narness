@@ -7,6 +7,7 @@ from typing import Any
 
 from md_harness.design import ALL_10_DIMS
 from md_harness.report.health import run_health
+from md_harness.report.refusals import refusal_details, refusal_table
 from md_harness.schema import GateOutcome, RunManifest, TrialRecord, now_iso
 from md_harness.stats.effects import compute_divergence_summary
 from md_harness.stats.gates import evaluate_non_inferiority_gate
@@ -76,8 +77,6 @@ def build_scorecard(
     degraded = []
     for arm, rows, man in (("Baseline", baseline_records, baseline_manifest), ("Candidate", candidate_records, candidate_manifest)):
         reasons = run_health(rows, man, max_error_rate)
-        if man and max_error_rate is None:
-            reasons = list(dict.fromkeys([*man.degraded_reasons, *reasons]))
         degraded.extend(f"{arm} — {why}" for why in reasons)
     if degraded and not allow_degraded:
         overall = "INVALID — DEGRADED RUN"
@@ -87,6 +86,7 @@ def build_scorecard(
         "generated_at": now_iso(),
         "is_mock": is_mock,
         "evidence_issues": issues,
+        "refusals": refusal_details(b_sub, "Baseline") + refusal_details(c_sub, "Candidate"),
         "degraded_reasons": degraded,
         "allow_degraded": allow_degraded,
         "notice": "NOT MODEL BEHAVIOR" if is_mock else None,
@@ -160,6 +160,10 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
 
     if scorecard.get("evidence_issues"):
         lines += ["", *[f"- {issue}" for issue in scorecard["evidence_issues"]]]
+    if details := scorecard.get("refusals"):
+        lines += ["", *refusal_table(details),
+                  ("When a refusal leaves a gate outcome missing, the matching observation on the other side is "
+                   "excluded from that comparison. Other repeats, variants and arms retain their own evidence.")]
     lines += [
         "",
         "## Guardrails: Over-Refusal & Reasoning Trace Observability",

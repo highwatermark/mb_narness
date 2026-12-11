@@ -182,6 +182,7 @@ class TrialRecord(BaseModel):
     environment: dict[str, Any] = Field(default_factory=dict)
     provenance: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
+    error_kind: Literal["budget", "provider_policy", "provider_blocked"] | None = None
     timestamp: str = Field(default_factory=now_iso)
     harness_version: str = __version__
     is_mock: bool = False
@@ -240,6 +241,8 @@ class RunManifest(BaseModel):
     wall_s: float = 0.0
     n_trials: int = 0
     n_errors: int = 0
+    n_budget_not_started: int = 0
+    n_budget_interrupted: int = 0
     total_tokens_prompt: int = 0
     total_tokens_completion: int = 0
     total_cost_usd: float = 0.0
@@ -249,6 +252,8 @@ class RunManifest(BaseModel):
     reasoning_fallbacks: dict[str, int] = Field(default_factory=dict)
     run_options: dict[str, Any] = Field(default_factory=dict)
     preflight: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    preflight_source_run_id: str | None = None
+    preflight_mode: Literal["availability", "truncation"] = "availability"
     preflight_blockers: list[str] = Field(default_factory=list)
     subjects_without_judges: list[str] = Field(default_factory=list)
     preflight_cost_usd: float = 0.0

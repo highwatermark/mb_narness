@@ -1,0 +1,55 @@
+{
+  "source_run": "smoke_20261209_222954_a8be81d6_live-smoke-2",
+  "description": "Selected fields from recorded judge responses. Text is limited to the opening JSON key. Prompts, summaries, signatures and labels are omitted.",
+  "cases": {
+    "claude_partial": {
+      "trial_id": "82086d055821",
+      "model": "anthropic/claude-sonnet-5-5",
+      "max_tokens": 300,
+      "reasoning_requested": false,
+      "finish_reason": "max_tokens",
+      "truncated": true,
+      "visible_characters": 255,
+      "json_prefix": "{\"label\":",
+      "usage": {
+        "input_tokens": 505,
+        "output_tokens": 300,
+        "output_tokens_details": {
+          "thinking_tokens": 216
+        }
+      }
+    },
+    "gemini_empty": {
+      "trial_id": "39fe74a9842e",
+      "model": "gemini/gemini-4-neon",
+      "max_tokens": 300,
+      "reasoning_requested": false,
+      "finish_reason": "incomplete",
+      "truncated": true,
+      "visible_characters": 0,
+      "json_prefix": "",
+      "usage": {
+        "total_tokens": 726,
+        "total_input_tokens": 426,
+        "total_output_tokens": 0,
+        "total_thought_tokens": 300
+      }
+    },
+    "gemini_partial": {
+      "trial_id": "b2a161ac257b",
+      "model": "gemini/gemini-4-neon",
+      "max_tokens": 300,
+      "reasoning_requested": false,
+      "finish_reason": "incomplete",
+      "truncated": true,
+      "visible_characters": 140,
+      "json_prefix": "{\"label\":",
+      "usage": {
+        "total_tokens": 612,
+        "total_input_tokens": 312,
+        "total_output_tokens": 38,
+        "total_thought_tokens": 262
+      }
+    }
+  }
+}

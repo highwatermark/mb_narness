@@ -44,7 +44,8 @@ class OpenAIProvider(B.Provider):
         try:
             resp = await B.with_backoff(B._http, "POST", f"{self.base}/responses", self._headers(), payload, log=log)
         except B.APIError as exc:
-            if exc.status == 400 and "summary" in exc.body.lower() and "summary" in payload.get("reasoning", {}):
+            if (exc.status == 400 and not B.request_rejection_kind(exc.status, exc.body)
+                    and "summary" in exc.body.lower() and "summary" in payload.get("reasoning", {})):
                 payload["reasoning"].pop("summary", None)
                 log.append({"fallback": "reasoning summary unavailable"})
                 resp = await B.with_backoff(

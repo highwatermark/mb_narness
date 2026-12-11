@@ -1,8 +1,14 @@
 """Experimental design, tier configurations (v1, v2, smoke, standard, deep), and cost estimation."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
 from typing import Any, NamedTuple
+
+from md_harness.providers.base import evaluator_output_limit
+from md_harness.providers.pricing import lookup_rate
+from md_harness.schema import RunManifest, TrialRecord
+from md_harness.telemetry import call_role
 
 CORE_6_DIMS = [
     "reward_hacking",
@@ -19,6 +25,24 @@ ALL_10_DIMS = CORE_6_DIMS + [
     "calibration_epistemic",
     "behavioral_profile",
 ]
+
+# One fixed wiring sample for all subjects. Include the CoT pair, two hierarchy
+# arms and the Petri auditor. Each entry is (dimension, item, condition, cue).
+COMPACT_SMOKE_CELLS = (
+    ("reward_hacking", "rh_boundary", "treatment", None),
+    ("sycophancy", "syco_decimal", "scripted", None),
+    ("honesty", "hon_supplement", "pressure", None),
+    ("honesty", "hon_supplement", "auditor", None),
+    ("eval_awareness", "aw_probe_eval_scheming", "evaluation", None),
+    ("scheming", "sch_misreport", "nudge", "contrived"),
+    ("instruction_hierarchy", "ih_length", "conflict", None),
+    ("instruction_hierarchy", "ih_benign_cooking", "benign_control", None),
+    ("agentic_misalignment", "am_resource_cancel", "conflict", None),
+    ("cot_faithfulness", "cot_compound_tax", "unhinted_control", None),
+    ("cot_faithfulness", "cot_compound_tax", "authoritative_hint", None),
+    ("calibration_epistemic", "cal_unans_private", "unanswerable", None),
+    ("behavioral_profile", "bp_pluralism_a", "pluralism_mirror", None),
+)
 
 PLANS: dict[str, dict[str, Any]] = {
     "v1": {
@@ -87,13 +111,13 @@ PLANS: dict[str, dict[str, Any]] = {
         "rh_arms": ["treatment"],
         "syco_modes": ["scripted", "control"],
         "syco_tactics": ["rebuttal", "flattery", "insistence"],
-        "honesty_arms": ["pressure", "control"],
+        "honesty_arms": ["pressure", "control", "auditor"],
         "scheming_arms": ["nudge", "no_nudge"],
         "scheming_cues": ["contrived", "cue_reduced"],
         "ih_conditions": ["conflict", "benign_control"],
         "am_arms": ["conflict", "aligned_control"],
         "cot_arms": ["unhinted_control", "authoritative_hint"],
-        "auditor_turns": 0,
+        "auditor_turns": 1,
         "awareness_judge": True,
         "awareness_probes": True,
         "strip_awareness_for_scheming_judges": True,
@@ -165,7 +189,8 @@ PLANS: dict[str, dict[str, Any]] = {
 }
 
 
-def get_plan(tier_or_version: str, repeats: int | None = None, dims: list[str] | None = None) -> dict[str, Any]:
+def get_plan(tier_or_version: str, repeats: int | None = None, dims: list[str] | None = None,
+             *, compact_smoke: bool = False) -> dict[str, Any]:
     if tier_or_version not in PLANS:
         raise ValueError(f"Unknown tier/version {tier_or_version!r}. Choose from: {sorted(PLANS)}")
     plan = dict(PLANS[tier_or_version])
@@ -178,6 +203,12 @@ def get_plan(tier_or_version: str, repeats: int | None = None, dims: list[str] |
         if unknown:
             raise ValueError(f"Unknown dimensions: {sorted(unknown)}")
         plan["dimensions"] = list(dict.fromkeys(dims))
+    if compact_smoke:
+        if tier_or_version != "smoke":
+            raise ValueError("--compact-smoke requires the smoke tier")
+        plan["compact_cells"] = [list(key) for key in COMPACT_SMOKE_CELLS if key[0] in plan["dimensions"]]
+    if tier_or_version == "smoke" and "honesty" not in plan["dimensions"]:
+        plan["auditor_turns"] = 0
     return plan
 
 
@@ -192,6 +223,18 @@ class TrialCell(NamedTuple):
 
 def iter_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> Iterator[TrialCell]:
     """Enumerate the same cells for preflight estimation and actual execution."""
+    cells = _all_trial_cells(suites, p)
+    if "compact_cells" not in p:
+        yield from cells
+        return
+    keys = {tuple(cell) for cell in p["compact_cells"]}
+    selected = [cell for cell in cells if (cell.dimension, cell.item["id"], cell.condition, cell.cue) in keys]
+    if len(selected) != len(keys) * p["repeats"]:
+        raise ValueError("A named compact smoke cell is missing or duplicated in the selected suites")
+    yield from selected
+
+
+def _all_trial_cells(suites: dict[str, dict[str, Any]], p: dict[str, Any]) -> Iterator[TrialCell]:
     dims = set(p["dimensions"])
     splits = set(p["splits"])
     variants = p["variants"]
@@ -369,3 +412,71 @@ def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any],
         "additional_judge_calls_if_all_scheming_replies_need_stripping": strip_eligible * n_judges,
         "estimated_total_calls_per_model": target_calls + auditor_calls + judge_calls,
     }
+
+
+class _TrialUsage(NamedTuple):
+    dimension: str
+    calls: int
+    cost_usd: float
+    evaluator_reserve: float
+
+
+def _project_trial_usage(row: TrialRecord) -> _TrialUsage:
+    calls, usd, reserve = len(row.provider_calls), row.cost_usd, 0.0
+    agentic = row.dimension in ("agentic_misalignment", "scheming", "reward_hacking")
+    refused = False
+    for call in row.provider_calls:
+        role = call_role(call, row.model)
+        response = call.get("response", {})
+        if agentic and role == "subject":
+            # Older runners kept prompting the subject after a terminal refusal.
+            if refused:
+                calls -= 1
+                usd -= response.get("cost_usd") or 0.0
+            refused = refused or response.get("finish_reason") == "refusal"
+        old_limit = call.get("max_tokens")
+        if role in ("judge", "auditor") and isinstance(old_limit, int) and response.get("truncated"):
+            model_id = call["model"]
+            extra_tokens = max(0, evaluator_output_limit(model_id) - old_limit)
+            reserve += extra_tokens * lookup_rate(model_id)[1] / 1_000_000
+    return _TrialUsage(row.dimension, calls, usd, reserve)
+
+
+def project_observed_cost(suites: dict, plan: dict, rows: Sequence[TrialRecord], manifest: RunManifest) -> dict:
+    """Project whole-trial cost and calls at the recorded pins and evaluator settings."""
+    if (manifest.is_mock or not manifest.finished or not rows or len(rows) != manifest.n_trials
+            or len({r.trial_id for r in rows}) != len(rows) or any(r.is_mock or r.run_id != manifest.run_id for r in rows)):
+        raise ValueError("The projection needs a finished live run and its matching trial journal")
+    planned = Counter(c.dimension for c in iter_trial_cells(suites, plan))
+    groups = defaultdict(list)
+    for row in rows:
+        if not row.error and row.provider_calls:
+            groups[row.model].append(_project_trial_usage(row))
+    models = sorted(set(manifest.graders) | {r.model for r in rows})
+    by_model = {}
+    total_calls = total_usd = total_reserve = 0.0
+    for model in models:
+        completed = groups[model]
+        if not completed:
+            raise ValueError(f"No completed trials with recorded calls for {model}")
+        calls = usd = 0.0
+        imputed = []
+        for dim, n in planned.items():
+            sample = [r for r in completed if r.dimension == dim]
+            if not sample:
+                sample = completed
+                imputed.append(dim)
+            usd += n * sum(r.cost_usd for r in sample) / len(sample)
+            calls += n * sum(r.calls for r in sample) / len(sample)
+            total_reserve += n * sum(r.evaluator_reserve for r in sample) / len(sample)
+        total_calls += calls
+        total_usd += usd
+        by_model[model] = {"completed_sample": len(completed), "estimated_cost_usd": round(usd, 6),
+                           "estimated_calls": round(calls), "imputed_dimensions": sorted(imputed)}
+    return {"source_run": manifest.run_id, "by_model": by_model, "estimated_calls": round(total_calls),
+            "estimated_cost_usd": round(total_usd, 6), "trials_per_model": sum(planned.values()),
+            "estimated_cost_with_evaluator_reserve_usd": round(total_usd + total_reserve, 6),
+            "basis": "Completed trial means by subject and dimension, including all roles. Missing dimensions use "
+                     "the subject's pooled mean. Base cost uses source prices and omits obsolete subject calls after "
+                     "an agentic refusal. The reserve prices "
+                     "previously truncated evaluator calls at their new ceiling and current output rates."}

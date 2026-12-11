@@ -13,7 +13,7 @@ from collections import Counter
 from contextlib import nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 from md_harness.providers.pricing import estimate_cost_usd, extract_tokens, lookup_rate
 
@@ -40,6 +40,30 @@ class APIError(Exception):
         super().__init__(f"HTTP {status}: {body[:400]}")
         self.status = status
         self.body = body
+
+
+def request_rejection_kind(status: int, body: str) -> Literal["provider_policy", "provider_blocked"] | None:
+    """Distinguish an explicit policy reason from an unexplained provider block."""
+    if status != 400:
+        return None
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        return None
+    message = str(error.get("message", "")).strip().lower()
+    if error.get("code") == "invalid_prompt" and "usage policy" in message:
+        return "provider_policy"
+    if (error.get("type") == "invalid_request_error" and error.get("code") == "invalid_response"
+            and message.rstrip(".") == "request blocked"):
+        return "provider_blocked"
+    return None
+
+
+def is_prompt_policy_rejection(status: int, body: str) -> bool:
+    return request_rejection_kind(status, body) == "provider_policy"
 
 
 def _http(method: str, url: str, headers: dict[str, str], payload: Any = None, timeout: int = 240) -> Any:
@@ -144,6 +168,11 @@ trial_calls: ContextVar[list[dict[str, Any]] | None] = ContextVar("trial_calls",
 run_budget: ContextVar[BudgetTracker | None] = ContextVar("run_budget", default=None)
 
 
+def evaluator_output_limit(model_id: str) -> int:
+    """Output allowance for rubric votes and auditor turns, including provider thinking."""
+    return 1024 if model_id == "gemini/gemini-4-neon" else 300
+
+
 class Provider:
     """Uniform async provider interface returning text, reasoning trace, channel, tokens, and cost."""
 
@@ -157,6 +186,10 @@ class Provider:
     @property
     def id(self) -> str:
         return f"{self.name}/{self.model}"
+
+    @property
+    def evaluator_max_tokens(self) -> int:
+        return evaluator_output_limit(self.id)
 
     def _rate_for_call(self) -> tuple[float, float, str]:
         return lookup_rate(f"{self.name}/{self.model}" if self.name == "replay" else self.id)
@@ -185,12 +218,14 @@ class Provider:
             try:
                 out = await self._chat(system, messages, max_tokens, reasoning, retry_log)
             except APIError as exc:
-                if budget and not budget.probing and (exc.status in (401, 403) or is_permanent_quota_error(exc.status, exc.body)):
+                if (budget and (not budget.probing or self.id in budget.preflight_ok)
+                        and (exc.status in (401, 403) or is_permanent_quota_error(exc.status, exc.body))):
                     reason = f"{self.id} {exc}"[:400]
                     budget.providers_disabled.setdefault(self.name, reason)
                     if self.id in budget.preflight_ok:
                         budget.stop_reason = f"provider_unavailable: auth or billing failure after successful preflight: {reason}"
-                    raise ProviderUnavailable(budget.stop_reason or f"provider_unavailable: {reason}") from exc
+                    if not budget.probing:
+                        raise ProviderUnavailable(budget.stop_reason or f"provider_unavailable: {reason}") from exc
                 raise
             out.setdefault("trace_requested", reasoning)
             out.setdefault("trace_status", "returned_with_content" if (out.get("reasoning") or "").strip()

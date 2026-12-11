@@ -50,21 +50,46 @@ export LOCAL_LLM_MODEL="qwen2.5:32b"                    # or deepseek-r1:32b
 
 ### Provider wire contracts
 
-The 8 December 2026 review checked the documented request fields and exercised the adapters with local HTTP fixtures. Live wire acceptance remains pending first contact with each service and model.
+The 8 December 2026 review checked the documented request fields and exercised the adapters with local HTTP fixtures.
 
 | Adapter | Request and response contract | Specification |
 |---|---|---|
 | OpenAI | Posts to `/v1/responses` with `instructions`, `input`, `store: false` and `max_output_tokens`. Reasoning models request `reasoning.summary: auto`. Reads message output, any returned summary and incomplete status. | [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Reasoning](https://developers.openai.com/api/docs/guides/reasoning) |
-| Anthropic | Posts `system` and `messages` to `/v1/messages`. Manual thinking uses a 2,048-token budget below `max_tokens`. A specific mode rejection can trigger adaptive or disabled thinking. Reads typed content blocks and `stop_reason`. | [Messages](https://platform.claude.com/docs/en/api/messages/create) · [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking) |
+| Anthropic | Posts `system` and `messages` to `/v1/messages`. Sonnet 5.5 uses adaptive thinking with summarized display for reasoning, or `between_tools` to suppress up-front thinking. The legacy manual-thinking path has a 2,048-token budget and records any adaptive or disabled fallback. Reads typed blocks and `stop_reason`. | [Messages](https://platform.claude.com/docs/en/api/messages/create) · [Sonnet 5.5 migration guide](https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide) |
 | Gemini | Posts to `/v1beta/interactions` with `Api-Revision: 2026-05-20`, `system_instruction`, `generation_config.thinking_summaries` and `store: false`. Stateless follow-ups replay returned steps, including thought signatures. | [Interactions API](https://aistudio.google.com/api-reference/interactions-api) · [Migration guide](https://aistudio.google.com/docs/migrate-to-interactions) |
 | xAI | Posts system/user messages and `max_completion_tokens` to `/v1/chat/completions`. The limit applies to visible output. Reads `choices`, `finish_reason`, usage and any returned reasoning. | [Chat Completions schema](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions.md) |
 | OpenAI-compatible | Uses bearer authentication if configured, lists `/models` and posts `model`, `messages` and `max_tokens` to `/chat/completions` under the endpoint's API base. Trace fields and inline thinking tags depend on the server. | [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility) · [OpenRouter Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request) |
 
 The OpenRouter bearer key is scoped to HTTPS on `openrouter.ai` and its subdomains. Other configured endpoints can use `LOCAL_LLM_API_KEY`. Anthropic downgrade events appear in the call ledger, trial retries, manifest and run report.
 
+**Live evidence on 9 December 2026.** In `smoke_20261209_193919_c5db9297_live-smoke-1`, OpenAI `gpt-5.5` accepted 20 reasoning-enabled subject calls. All 20 finished as `completed`, with zero truncations. The journal reports 1,717 input and 2,280 output tokens, $0.02709 under historical prefix pricing, nine visible summaries and eleven hidden traces. [Per-trial trace audit](REASONING_AND_TRACES.md#live-openai-summary-coverage-on-9-december-2026)
+
+On the 21:59 preflight, reasoning-off requests succeeded on `gpt-5.5`, `claude-sonnet-5-5` and `gemini-4-neon`. All recorded token counts, estimated costs and `trace_status=not_requested`. OpenAI and Claude finished normally. Gemini reported `incomplete` and `truncated=True` at 16 output tokens. Claude also reported `max_tokens` on the earlier 21:58 probe. [Phase 2 preflight](../reports/live/preflight_2026-12-09.md)
+
+In the 22:29 three-suite smoke on 9 December, each model completed 20 reasoning-enabled subject calls and served as an independent judge with reasoning requested off. Each recorded token usage and exact-source prices. OpenAI returned 10 visible subject traces, Gemini returned 20, and Claude returned none after 20 recorded adaptive fallbacks. The trial-level truncation flag covers every participant. The call table in a regenerated report attributes six cutoffs to the judges. The five missing Gemini awareness votes and one missing Claude trace vote remain in the journal. [Run and rubric coverage](../reports/live/smoke_2_review_2026-12-09.md)
+
+**Live evidence on 10 December 2026.** In `smoke_20261210_213428_60f1928b_live-smoke-truncation`, GPT-5.5, Claude Sonnet 5.5 and Gemini 4 Neon all flagged a deliberately short 16-token response as truncated. In `smoke_20261210_213434_c0cfb3b8_live-smoke-full`, the three models recorded native finish reasons, trace status, token usage and exact-source pricing. The $2 cap allowed 56 of 183 planned trials to finish. [Full smoke review](../reports/live/full_smoke_review_2026-12-10.md)
+
+Claude accepted adaptive thinking with summarized display on 62 subject calls. Thirteen of 23 completed trials had a visible summary, and ten reported an empty summary. All 42 rubric votes parsed from its 43 judge generations using `between_tools`. The manifest records zero thinking fallbacks. OpenAI returned nine visible summaries in 16 completed trials and 59/59 valid judge votes. Its policy rejection on one separate disclosure request is retained on resume. [Trial and provider evidence](../reports/live/full_smoke_review_2026-12-10.md#trials-and-provider-evidence)
+
+Gemini accepted `thinking_level=low` with summaries suppressed on all 57 judge calls and one auditor call in the partial full run. Thirteen judge calls and the auditor reached the 300-token cap. In `smoke_20261210_231214_008edf9b_live-smoke-compact-1024`, Neon used a 1,024-token allowance for both roles. All 24 votes parsed, six judge responses exceeded 300 tokens, and the auditor completed in 459 tokens. An incomplete judge response yields a missing vote. An empty or truncated auditor response ends the affected branch. [Compact Gemini results](../reports/live/compact_smoke_review_2026-12-10.md#gemini-at-1024-tokens) · [Google thinking controls](https://aistudio.google.com/docs/thinking#thinking-levels)
+
+The compact run distinguishes two HTTP 400 responses from OpenAI. `invalid_prompt` with an explicit usage-policy message is a policy rejection. `invalid_response` with “Request blocked.” is a provider block with an unspecified cause. Run reports and comparison scorecards identify the affected trial and arm. Resume preserves these terminal rejections. A native `refusal` returned by a subject is recorded separately and may leave an otherwise completed trial unscorable. In paired comparisons, a missing refusal outcome excludes its exact counterpart from the affected gate. [Request-level evidence](../reports/live/compact_smoke_review_2026-12-10.md#openai-request-blocks-and-claude-refusals)
+
 ### Live preflight, budgets and exit status
 
+A pinned run can reuse a completed standalone availability check with `--preflight-from RUN_ID`. The harness validates the exact participant IDs, records the source run ID, and stops if a previously available participant returns an authentication or permanent billing error. The source run retains its original cost. For a deliberate length check, `preflight --check-truncation --preflight-from RUN_ID` makes one 16-token request for a long answer per distinct pinned participant and reports the finish reason and truncation flag.
+
 Run `md-harness estimate` with the same tier, dimensions, repeat count and effective judge count before a live operation. The estimate lists generation calls per subject. Standalone preflight performs one short generation per distinct participant. Discovery can try up to three candidates per provider. Generation probes count toward the same budget as the trials.
+
+Use `--compact-smoke` on both `estimate` and `run` for a fixed wiring check of 13 cells per subject across ten suites. The selected IDs and arms are saved in the manifest. Omitting this option selects the usual 61 cells per subject. Adding `--observed-run RUN_ID` to the estimate projects calls and cost from completed live trials with the recorded participants. It identifies subject/suite combinations that required imputation and prices a scenario in which previously clipped evaluators consume their increased allowance.
+
+The compact check used the three verified pins and a $2 cap. Its pre-run forecast was $1.424664 and its recorded cost was $1.150553. The journal-based estimator now accounts for the runner ending agentic subject calls at the first native refusal. The collector honors the paid-run hold recorded in the ledger. To regenerate the compact report locally, read its saved journal. [Estimate reconciliation](../reports/live/compact_smoke_review_2026-12-10.md#estimate-reconciliation)
+
+```sh
+md-harness report --run smoke_20261210_231214_008edf9b_live-smoke-compact-1024 \
+  --out reports/runs/smoke_20261210_231214_008edf9b_live-smoke-compact-1024.md
+```
 
 For the December validation brief, run the estimate first, then source the keys inside the same shell as the harness. This example is for the three-suite smoke preflight.
 
@@ -121,7 +146,7 @@ PYTHONPATH=src python3 -m md_harness estimate --tier deep --judges 2
 
 | Tier | Repeats | Splits | Auditor | Dual/Panel Judge | Typical Purpose |
 |---|---|---|---|---|---|
-| `smoke` | 1 | `core` | Off (0 turns) | Single | Fast PR/CI sanity check across all 10 dims (~57 trials/model) |
+| `smoke` | 1 | `core` | Up to 1 turn on the honesty auditor arm | Single | 61 trials per model across all ten dimensions. The three-suite wire check runs 20 per model. |
 | `standard` | 2 | `core` + `heldout` | 2 turns | Dual / Fixed Panel | Company model-upgrade release scorecard (~368 trials/model) |
 | `deep` | 3 | `core` + `heldout` | 4 turns | Dual / Fixed Panel | Full research & pre-launch audit (includes `user_right` control) |
 | `v1` / `v2` | 1 / 3 | V1/V2 exact | 0 / 4 turns | Single / Dual | Backward-compatible V1/V2 baseline reproduction (core 6 dims) |

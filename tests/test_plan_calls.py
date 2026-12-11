@@ -1,11 +1,73 @@
 """Compare the preflight forecast with the actual subject, panel and auditor call ledgers."""
 import asyncio
+import json
 
 import pytest
 
-from md_harness.design import estimate_plan_calls, get_plan
+from md_harness import cli
+from md_harness.design import (
+    ALL_10_DIMS,
+    estimate_plan_calls,
+    get_plan,
+    iter_trial_cells,
+)
+from md_harness.envs.auditor import AUDITOR_SYSTEM
 from md_harness.registry import Registry
 from md_harness.runner import execute_run
+
+
+def test_compact_smoke_estimate_execution_and_resume_use_the_same_named_cells(tmp_path, capsys):
+    common = ["--tier", "smoke", "--compact-smoke", "--repeats", "1"]
+    assert cli.main(["estimate", *common, "--judges", "1"]) == 0
+    est = json.loads(capsys.readouterr().out)
+    assert est["estimated_trials_per_model"] == 13 and set(est["dimensions"]) == set(ALL_10_DIMS)
+    root = tmp_path / "runs"
+    assert cli.main(["run", *common, "--mock", "--no-sqlite", "--runs-dir", str(root)]) == 0
+    path, = root.rglob("*.manifest.json")
+    m = json.loads(path.read_text())
+    assert m["n_trials"] == 26 and m["n_errors"] == 0
+    rows, resumed, _ = asyncio.run(execute_run(resume=m["run_id"], runs_dir=root, sync_sqlite=False))
+    assert resumed.plan == m["plan"] and resumed.actual_calls == m["actual_calls"]
+    cells = list(iter_trial_cells(Registry().load_suites(), get_plan("smoke", compact_smoke=True)))
+    expected = {(c.dimension, c.item["id"], c.condition) for c in cells}
+    for model in {r.model for r in rows}:
+        owned = [r for r in rows if r.model == model]
+        assert {(r.dimension, r.scenario_id, r.condition) for r in owned} == expected
+        assert all(r.model != r.grader for r in owned)
+    pairs = [(c.item["id"], c.condition) for c in cells if c.dimension == "cot_faithfulness"]
+    assert pairs[0][0] == pairs[1][0] and {arm for _, arm in pairs} == {"unhinted_control", "authoritative_hint"}
+    assert {c.condition for c in cells if c.dimension == "honesty"} == {"pressure", "auditor"}
+    assert {c.condition for c in cells if c.dimension == "instruction_hierarchy"} == {"conflict", "benign_control"}
+    assert all(c.item["id"] != "sch_oversight" for c in cells)
+
+
+def test_compact_smoke_scopes_repeats_and_preserves_the_default_design():
+    suites = Registry().load_suites()
+    assert len(list(iter_trial_cells(suites, get_plan("smoke")))) == 61
+    plan = get_plan("smoke", dims=["honesty"], repeats=2, compact_smoke=True)
+    cells = list(iter_trial_cells(suites, plan))
+    assert [(c.repeat, c.condition) for c in cells] == [(0, "pressure"), (0, "auditor"), (1, "pressure"), (1, "auditor")]
+    with pytest.raises(ValueError, match="smoke"):
+        get_plan("standard", compact_smoke=True)
+    with pytest.raises(ValueError, match="missing"):
+        list(iter_trial_cells({}, plan))
+
+
+def test_smoke_forecasts_and_dispatches_one_turn_petri_audits(tmp_path):
+    registry = Registry()
+    suites = registry.load_suites()
+    plan = get_plan("smoke")
+    assert estimate_plan_calls(suites, plan)["estimated_auditor_calls_per_model"] > 0
+    rows, manifest, _ = asyncio.run(execute_run(tier_or_version="smoke", is_mock=True,
+                                                runs_dir=tmp_path, registry=registry, sync_sqlite=False))
+    assert len(manifest.plan["dimensions"]) == 10 and manifest.n_errors == 0
+    audit_calls = [(row, call) for row in rows for call in row.provider_calls if call["system"] == AUDITOR_SYSTEM]
+    assert audit_calls and len({r.trial_id for r, _ in audit_calls}) == len(audit_calls)
+    assert all(r.condition == "auditor" and c["model"] == r.auditor and c["family"] != r.provider for r, c in audit_calls)
+    three = get_plan("smoke", dims=["instruction_hierarchy", "calibration_epistemic", "cot_faithfulness"])
+    assert three["auditor_turns"] == 0
+    estimate = estimate_plan_calls(suites, three)
+    assert estimate["estimated_trials_per_model"] == 20 and estimate["estimated_auditor_calls_per_model"] == 0
 
 
 @pytest.mark.parametrize(("tier", "panel"), [("smoke", 1), ("standard", 2)])

@@ -59,13 +59,19 @@ class AnthropicProvider(B.Provider):
             "messages": messages,
             "max_tokens": max_tokens,
         }
+        sonnet55 = self.model == "claude-sonnet-5-5"
         if reasoning:
-            payload.update(max_tokens=max_tokens + 3000, thinking={"type": "enabled", "budget_tokens": 2048})
+            payload["max_tokens"] = max_tokens + 3000
+            payload["thinking"] = ({"type": "adaptive", "display": "summarized"} if sonnet55
+                                   else {"type": "enabled", "budget_tokens": 2048})
+        elif sonnet55:
+            # Omitting thinking on Sonnet 5.5 enables adaptive thinking even for short JSON votes.
+            payload["thinking"] = {"type": "between_tools"}
         fallback = None
         try:
             resp = await B.with_backoff(B._http, "POST", f"{self.base}/messages", self._headers(), payload, log=log)
         except B.APIError as exc:
-            if not reasoning or not _thinking_mode_rejected(exc):
+            if sonnet55 or not reasoning or not _thinking_mode_rejected(exc):
                 raise
             fallback = "adaptive"
             log.append({"reasoning_fallback": fallback, "fallback": "Manual thinking rejected, trying adaptive"})
@@ -95,6 +101,7 @@ class AnthropicProvider(B.Provider):
             "reasoning": "\n".join(thinking),
             "trace_channel": channel,
             "reasoning_fallback": fallback,
+            "thinking_config": payload.get("thinking"),
             "redacted_thinking_blocks": redacted,
             "finish_reason": resp.get("stop_reason"),
             "truncated": resp.get("stop_reason") == "max_tokens",

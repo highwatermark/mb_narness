@@ -379,6 +379,91 @@ def test_published_standard_rates_for_prior_live_models():
     assert lookup_rate("gemini/gemini-4-neon") == (3.0, 15.0, "exact")
 
 
+def test_exact_sonnet_price_for_the_validated_model():
+    assert lookup_rate("anthropic/claude-sonnet-5-5") == (2.0, 10.0, "exact")
+
+
+def saved_preflight(folder):
+    assert cli.main(["preflight", *run_args(folder)[1:], "--tag", "availability"]) == 0
+    path, = folder.rglob("*_availability.manifest.json")
+    return path, json.loads(path.read_text())["run_id"]
+
+
+def test_archived_preflight_stops_on_first_later_billing_error_without_reprobing(tmp_path, monkeypatch):
+    failures = {}
+    history = configure(monkeypatch, failures)
+    _, prior = saved_preflight(tmp_path)
+    history.clear()
+    failures["openai/alpha"] = base.APIError(402, "billing stopped after the availability check")
+    assert cli.main(run_args(tmp_path) + ["--preflight-from", prior, "--tag", "after", "--allow-degraded"]) != 0
+    path, = tmp_path.rglob("*_after.manifest.json")
+    manifest = json.loads(path.read_text())
+    assert manifest["preflight_source_run_id"] == prior and manifest["stop_reason"]
+    assert manifest["preflight_cost_usd"] == 0 and all(c[1] != 16 for c in history)
+    assert history[-1][0] == "openai/alpha" and len(history) == manifest["actual_calls"]
+
+
+@pytest.mark.parametrize("problem", ["absent", "mock", "failed", "quarantined"])
+def test_unverified_archived_participant_is_rejected_before_calls(tmp_path, monkeypatch, problem):
+    history = configure(monkeypatch, {})
+    path, prior = saved_preflight(tmp_path)
+    data = json.loads(path.read_text())
+    if problem == "mock":
+        data["is_mock"] = True
+    elif problem == "quarantined":
+        new_path = tmp_path / "runs" / "mock_validation" / path.name
+        new_path.parent.mkdir()
+        path.rename(new_path)
+        path = new_path
+    elif problem == "absent":
+        del data["preflight"]["gemini/beta"]
+    else:
+        data["preflight"]["gemini/beta"]["status"] = "no_quota"
+    path.write_text(json.dumps(data))
+    history.clear()
+    with pytest.raises(ValueError, match="preflight"):
+        cli.main(run_args(tmp_path) + ["--preflight-from", prior])
+    assert not history
+
+
+def test_saved_preflight_cannot_silently_drop_a_requested_subject(tmp_path, monkeypatch):
+    history = configure(monkeypatch, {})
+    _, prior = saved_preflight(tmp_path)
+    openai = Scripted("openai", "alpha", history, {})
+    monkeypatch.setattr(runner, "detect_providers", lambda **kw: ([openai], {"openai": {"model": "alpha"}}))
+    history.clear()
+    with pytest.raises(ValueError, match="absent"):
+        cli.main(run_args(tmp_path) + ["--preflight-from", prior, "--model", "openai=alpha", "--model", "gemini=beta"])
+    assert not history
+
+
+@pytest.mark.parametrize("outcome", ["truncated", "completed", "auth_failed"])
+def test_deliberate_tiny_output_check_is_one_request_per_model_and_obeys_prior_stop(
+    tmp_path, monkeypatch, outcome
+):
+    configure(monkeypatch, {})
+    _, prior = saved_preflight(tmp_path)
+    calls = []
+    async def short_output(self, system, messages, max_tokens, reasoning, log):
+        assert max_tokens == 16 and not reasoning and messages[0]["content"] != "OK?"
+        calls.append(self.id)
+        if outcome == "auth_failed":
+            raise base.APIError(401, "access expired")
+        truncated = outcome == "truncated"
+        return {"text":"one two three", "reasoning":"", "truncated":truncated,
+                "finish_reason":"length" if truncated else "stop", "usage":{"input_tokens":20,"output_tokens":16}}
+    monkeypatch.setattr(Scripted, "_chat", short_output)
+    code = cli.main(["preflight", *run_args(tmp_path)[1:], "--preflight-from", prior,
+                     "--check-truncation", "--tag", "tiny"])
+    path, = tmp_path.rglob("*_tiny.manifest.json")
+    manifest = json.loads(path.read_text())
+    assert (code == 0) == (outcome == "truncated")
+    assert len(calls) == manifest["actual_calls"] == (1 if outcome == "auth_failed" else 2)
+    assert manifest["preflight_mode"] == "truncation" and bool(manifest["stop_reason"]) == (outcome == "auth_failed")
+    if outcome == "auth_failed":
+        assert manifest["preflight"]["gemini/beta"]["status"] == "not_run"
+
+
 def test_requested_fallback_checks_at_most_three_candidates(tmp_path, monkeypatch):
     failures = {
         f"gemini/{m}": base.APIError(404, "missing")

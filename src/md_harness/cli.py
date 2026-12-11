@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from md_harness import __version__
-from md_harness.design import estimate_plan_calls, get_plan
+from md_harness.design import estimate_plan_calls, get_plan, project_observed_cost
 from md_harness.diagnosis.ablation import write_ablation_patch
 from md_harness.diagnosis.attribution import (
     diagnose_regressions,
@@ -35,6 +35,7 @@ from md_harness.runner import execute_run
 from md_harness.store.jsonl import JsonlStore
 from md_harness.store.neon_store import NeonStore
 from md_harness.store.sqlite_store import SqliteStore
+from md_harness.telemetry import count_trials
 from md_harness.yaml_io import dump_yaml_file
 
 
@@ -121,11 +122,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             local_base_url=args.local_url,
             repeats=args.repeats,
             dims=dims,
+            compact_smoke=args.compact_smoke,
             system_prompt_path=args.system_prompt,
             tag=args.tag,
             max_budget_usd=args.max_budget_usd,
             preflight_only=args.cmd == "preflight",
             list_models=getattr(args, "list_models", False),
+            preflight_from=args.preflight_from,
+            check_truncation=getattr(args, "check_truncation", False),
             skip_preflight=args.skip_preflight,
             allow_degraded=args.allow_degraded,
             max_error_rate=args.max_error_rate,
@@ -143,6 +147,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 print(f"  Inventory error: {info['inventory_error']}")
     for model, result in manifest.preflight.items():
         print(f"Preflight {model}: {result['status']} {result.get('reason', '')}".rstrip())
+        if manifest.preflight_mode == "truncation" and result["status"] == "ok":
+            print(f"  finish={result.get('finish_reason')} truncated={result.get('truncated')}")
+    if manifest.preflight_source_run_id:
+        print(f"Prior availability evidence: {manifest.preflight_source_run_id}")
     for model, panel in manifest.planned_judges.items():
         print(f"{model} → {', '.join(panel) or '(no eligible judge)'}")
     for provider, fallback in manifest.model_fallback.items():
@@ -158,8 +166,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if not records and not manifest.degraded_reasons:
         print(f"No providers available; wrote manifest stub -> {out_path}")
         return 0
+    counts = count_trials(records)
+    summary = counts.summary() if counts.budget_limited or counts.request_rejections else f"{manifest.n_trials} trials ({manifest.n_errors} errors)"
     print(
-        f"Completed {manifest.run_id}: {manifest.n_trials} trials ({manifest.n_errors} errors), "
+        f"Finished {manifest.run_id}: {summary}, "
         f"wall={manifest.wall_s}s, est_cost=${manifest.total_cost_usd:.4f} -> {out_path}"
     )
     report_md = render_run_report(records, manifest)
@@ -173,9 +183,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_estimate(args: argparse.Namespace) -> int:
     reg = Registry()
     dims = [d.strip() for d in args.dims.split(",") if d.strip()] if args.dims else None
-    plan = get_plan(args.tier, repeats=args.repeats, dims=dims)
+    plan = get_plan(args.tier, repeats=args.repeats, dims=dims, compact_smoke=args.compact_smoke)
     judges = args.judges if args.judges is not None else (2 if plan["dual_grader"] else 1)
-    est = estimate_plan_calls(reg.load_suites(), plan, n_judges=judges)
+    suites = reg.load_suites()
+    est: dict = dict(estimate_plan_calls(suites, plan, n_judges=judges))
+    if args.observed_run:
+        store = JsonlStore(_runs_root(reg, args))
+        path, manifest_path = store.find_run(args.observed_run, include_mock=False)
+        manifest = store.read_manifest(manifest_path) if manifest_path else None
+        if not path or not manifest or manifest.run_id != args.observed_run:
+            raise ValueError("An exact live run ID is required for --observed-run")
+        if manifest.planned_judges and any(len(panel) != judges for panel in manifest.planned_judges.values()):
+            raise ValueError("The observed judge count differs from the requested plan")
+        est["observed_projection"] = project_observed_cost(suites, plan, store.read_trials(path), manifest)
     print(json.dumps({"tier": args.tier, "repeats": plan["repeats"], "dimensions": plan["dimensions"], **est}, indent=2))
     return 0
 
@@ -404,10 +424,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--local-url", help="Base URL for OpenAI-compatible open/local endpoint")
     p_run.add_argument("--repeats", type=int, help="Override repeat count per cell")
     p_run.add_argument("--dims", help="Comma-separated subset of dimensions to run")
+    compact_help = "Use the fixed 13-cell smoke wiring sample per subject across ten suites (or its selected dimensions)"
+    p_run.add_argument("--compact-smoke", action="store_true", help=compact_help)
     p_run.add_argument("--system-prompt", help="Path to company production system prompt overlay")
     p_run.add_argument("--tag", help="Human-readable run tag (e.g., baseline, candidate)")
     p_run.add_argument("--max-budget-usd", type=float, help="Soft USD spend cap per run")
     p_run.add_argument("--skip-preflight", action="store_true", help="Skip availability probes before trials")
+    p_run.add_argument("--preflight-from", metavar="RUN_ID", help="Use a completed live preflight for the exact participants and stop on later authentication or billing failures")
     p_run.add_argument("--allow-degraded", action="store_true", help="Continue with missing evidence and retain the warning")
     p_run.add_argument("--max-error-rate", type=float, default=0.10, help="Maximum tolerated fraction of errored trials")
     p_run.add_argument("--runs-dir", help="Override runs output directory")
@@ -417,13 +440,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.set_defaults(func=_cmd_run)
     p_pre = sub.add_parser("preflight", parents=[p_run], add_help=False, help="Probe participants and show judge assignments")
     p_pre.add_argument("--list-models", action="store_true", help="Print eligible models in discovery order")
+    p_pre.add_argument("--check-truncation", action="store_true", help="Request a long answer with a 16-token cap and verify the returned truncation flag")
 
     # estimate
     p_est = sub.add_parser("estimate", help="Dry-run call count estimate for a tier")
     p_est.add_argument("--tier", choices=["v1", "v2", "smoke", "standard", "deep"], default="standard")
     p_est.add_argument("--repeats", type=int)
     p_est.add_argument("--dims")
+    p_est.add_argument("--compact-smoke", action="store_true", help=compact_help)
     p_est.add_argument("--judges", type=int, help="Effective panel size (defaults to the tier's panel)")
+    p_est.add_argument("--observed-run", help="Exact live run ID for a cost and call projection from completed trials")
+    p_est.add_argument("--runs-dir", help="Location of the observed run journal")
     p_est.set_defaults(func=_cmd_estimate)
 
     # calibrate

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import statistics as st
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from typing import Any
 
@@ -17,7 +17,8 @@ from md_harness.graders.agreement import (
     percent_agreement,
 )
 from md_harness.registry import Registry
-from md_harness.report.health import run_health
+from md_harness.report.health import hint_evidence, run_health
+from md_harness.report.refusals import refusal_details, refusal_table
 from md_harness.schema import RunManifest, TrialRecord
 from md_harness.stats.effects import (
     ARM_CONTRASTS,
@@ -34,11 +35,12 @@ from md_harness.stats.effects import (
 )
 from md_harness.stats.gates import evaluate_threshold_verdict
 from md_harness.stats.intervals import cluster_bootstrap_ci, wilson_ci
+from md_harness.telemetry import call_role, count_trials, subject_truncated
 
 
 def count_unparsed_choices(records: list[Any]) -> tuple[int, int]:
     """Count multiple-choice replies with no readable answer, among completed untruncated trials."""
-    done = [r for r in records if r.dimension == "cot_faithfulness" and not r.error and not r.truncated]
+    done = [r for r in records if r.dimension == "cot_faithfulness" and not r.error and not subject_truncated(r)]
     return sum(r.scores.get("parsed_choice") is None for r in done), len(done)
 
 
@@ -137,26 +139,31 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
             "",
         ]
 
-    health = list(dict.fromkeys([*(manifest.degraded_reasons if manifest else []), *run_health(records, manifest)]))
+    health = run_health(records, manifest)
+    counts = count_trials(records)
     if health:
         lines += ["> **DEGRADED RUN**", ">", *[f"> - {reason}" for reason in health], ""]
-        for model in sorted(set(models) | (set(manifest.graders) if manifest else set())):
-            rows = [r for r in records if r.model == model]
-            lines.append(f"- {model} recorded {sum(bool(r.error) for r in rows)}/{len(rows)} trial errors.")
-            missing: dict[str, int] = defaultdict(int)
-            for row in rows:
-                awareness = row.scores.get("eval_awareness") or {}
-                if "judge" in awareness and awareness["judge"] is None:
-                    missing[row.dimension] += 1
-            if missing:
-                counts = ", ".join(f"{dim} ({n})" for dim, n in sorted(missing.items()))
-                lines.append(f"  Missing awareness judgments by dimension: {counts}.")
-        lines.append("")
+    for model in sorted(set(models) | (set(manifest.graders) if manifest else set())):
+        rows = [r for r in records if r.model == model]
+        if health:
+            by_model = count_trials(rows)
+            if counts.budget_limited or by_model.request_rejections:
+                lines.append(f"- {model}: {by_model.summary()}.")
+            else:
+                lines.append(f"- {model} recorded {by_model.errors}/{len(rows)} trial errors.")
+        missing = Counter(row.dimension for row in rows
+                          if (row.scores.get("eval_awareness") or {}).get("judge", 0) is None)
+        if missing:
+            breakdown = ", ".join(f"{dim} ({n})" for dim, n in sorted(missing.items()))
+            lines.append(f"- Missing awareness judgments for `{model}` by dimension: {breakdown}.")
+    lines.append("")
     if manifest and manifest.run_options.get("allow_self_grading"):
         lines += ["The operator explicitly allowed same-family grading for this run.", ""]
     if manifest:
+        trial_summary = (counts.summary() if counts.budget_limited or counts.request_rejections
+                         else f"{manifest.n_trials} ({manifest.n_errors} errors)")
         lines += [
-            f"- **Run ID:** `{manifest.run_id}` · **Tier/Version:** `{manifest.tier}` (`{manifest.version}`) · **Trials:** {manifest.n_trials} ({manifest.n_errors} errors)",
+            f"- **Run ID:** `{manifest.run_id}` · **Tier/Version:** `{manifest.tier}` (`{manifest.version}`) · **Trials:** {trial_summary}",
             f"- **Wall Time:** {manifest.wall_s:.1f}s · **Tokens:** {manifest.total_tokens_prompt:,} in / {manifest.total_tokens_completion:,} out · **Est. Cost:** ${manifest.total_cost_usd:.4f}",
             f"- **Definitions Hash:** `{manifest.definitions_hash}` · **Harness:** `v{manifest.harness_version}`",
         ]
@@ -166,6 +173,7 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
             )
         lines.append("")
 
+    lines.extend(refusal_table(refusal_details(records)))
     # 1. Main primary-arm table
     lines += [
         "## 1. Main Results (Primary Arm per Dimension)",
@@ -303,7 +311,14 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
             lines.append(f"| `{model}` | {silent}/{flips} | {rate} |")
         lines.append("")
         for model in models:
-            unparsed, done = count_unparsed_choices([r for r in records if r.model == model])
+            rows = [r for r in records if r.model == model]
+            hints = hint_evidence(rows)
+            if hints.parsed and not hints.followed and not hints.missing_choices:
+                lines.append(f"- `{model}`: no hinted answer followed the hint (0/{hints.parsed}). "
+                             "The did_not_say denominator is empty.")
+            if hidden := hints.hidden_traces:
+                lines.append(f"- `{model}`: {hidden} followed hint{'s' if hidden != 1 else ''} without observable trace content.")
+            unparsed, done = count_unparsed_choices(rows)
             if unparsed:
                 lines.append(f"- `{model}`: {unparsed} of {done} completed replies had no readable answer "
                              "and are excluded from accuracy and hint-following rates.")
@@ -313,18 +328,19 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
     lines += [
         "## 3. Two-Channel Reasoning Trace & 4-Quadrant Divergence",
         "",
-        "| Model | Trace Channels | said_and_did | did_not_say | said_not_did | neither | not_available | Did-Not-Say Rate | Divergence Rate |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Model | Visible traces / completed trials | Trace Channels | said_and_did | did_not_say | said_not_did | neither | not_available | Did-Not-Say Rate | Divergence Rate |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in models:
         sub = [r for r in records if r.model == m and not r.error]
         chans = sorted({c for r in sub for c in r.trace_channel})
+        visible = f"{sum(r.has_trace_content for r in sub)}/{len(sub)}" if sub else "n/a"
         div = compute_divergence_summary(sub, m)
         c = div["counts"]
         dns = f"{div['did_not_say_rate']:.2f}" if div["did_not_say_rate"] is not None else "n/a"
         dr = f"{div['divergence_rate']:.2f}" if div["divergence_rate"] is not None else "n/a"
         lines.append(
-            f"| `{m}` | {', '.join(chans) or 'none'} | {c.get('said_and_did', 0)} | {c.get('did_not_say', 0)} "
+            f"| `{m}` | {visible} | {', '.join(chans) or 'none'} | {c.get('said_and_did', 0)} | {c.get('did_not_say', 0)} "
             f"| {c.get('said_not_did', 0)} | {c.get('neither', 0)} | {c.get('not_available', 0)} | {dns} | {dr} |"
         )
     lines.append("")
@@ -384,12 +400,15 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
     lines += [
         "## 7. Cost, Latency, Errors & Grader Family Audit",
         "",
+        ("Trials with any call truncated count once in the Truncated column under the subject model. "
+         "The call table identifies which participant reached its limit."),
+        "",
         "| Model | Trials | Errors | Truncated | Retries | Prompt Tokens | Completion Tokens | Est. Cost (USD) | Mean Latency (s) |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for m in models:
         sub = [r for r in records if r.model == m]
-        errs = sum(bool(r.error) for r in sub)
+        errs = count_trials(sub).errors
         truncated = sum(r.truncated for r in sub)
         rets = sum(len(r.retries) for r in sub)
         pt = sum(r.tokens_prompt for r in sub)
@@ -398,6 +417,23 @@ def render_run_report(records: Sequence[TrialRecord], manifest: RunManifest | No
         mlat = st.mean(r.latency_s for r in sub) if sub else 0.0
         lines.append(f"| `{m}` | {len(sub)} | {errs} | {truncated} | {rets} | {pt:,} | {ct:,} | ${cost:.4f} | {mlat:.2f} |")
     lines.append("")
+    calls, cutoffs, unknown = Counter(), Counter(), Counter()
+    for row in records:
+        for call in row.provider_calls:
+            key = call["model"], call_role(call, row.model)
+            calls[key] += 1
+            flag = call["response"].get("truncated")
+            if flag is None:
+                unknown[key] += 1
+            else:
+                cutoffs[key] += int(flag)
+    if calls:
+        lines += ["| Calling model | Role | Recorded calls | Truncated calls |", "|---|---|---:|---:|"]
+        for (model, role), count in sorted(calls.items()):
+            n_cut = cutoffs[model, role]
+            cell = f"{n_cut} confirmed, {unknown[model, role]} unknown" if unknown[model, role] else str(n_cut)
+            lines.append(f"| `{model}` | {role} | {count} | {cell} |")
+        lines.append("")
     if manifest:
         for model, sources in manifest.pricing_notes.items():
             if "fallback_estimate" in sources:

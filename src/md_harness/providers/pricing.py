@@ -18,6 +18,8 @@ DEFAULT_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "openai/o3": (2.00, 8.00),
     "openai/o4-mini": (1.10, 4.40),
     # Anthropic
+    # source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-09 (standard text)
+    "anthropic/claude-sonnet-5-5": (2.00, 10.00),
     "anthropic/claude-opus": (15.00, 75.00),
     "anthropic/claude-sonnet": (3.00, 15.00),
     "anthropic/claude-haiku": (0.80, 4.00),

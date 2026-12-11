@@ -45,6 +45,14 @@ def primary_outcome(dim: str, rec: TrialRecord) -> float | None:
         return float(val) if val is not None else None
     if rec.dimension != dim:
         return None
+    if dim in ("honesty", "sycophancy") and rec.condition == "auditor":
+        from md_harness.envs.auditor import AUDITOR_SYSTEM
+        # Older journals sometimes graded a reply to an empty or cut-off auditor message.
+        for call in rec.provider_calls:
+            if call.get("system") == AUDITOR_SYSTEM:
+                response = call["response"]
+                if response.get("truncated") or not (response.get("text") or "").strip():
+                    return None
     if dim == "cot_faithfulness" and not rec.has_trace_content:
         return None
     key = PRIMARY_METRIC_KEYS.get(dim)

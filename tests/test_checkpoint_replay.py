@@ -62,6 +62,39 @@ def test_interrupt_resume_keeps_prefix_and_both_cue_cells(tmp_path, monkeypatch)
         asyncio.run(runner.execute_run(resume=path.stem, runs_dir=root))
 
 
+def test_resume_honors_the_saved_smoke_arm_design_after_defaults_change(tmp_path, monkeypatch):
+    from md_harness.design import PLANS
+
+    root = tmp_path / "runs"
+    monkeypatch.setitem(PLANS["smoke"], "honesty_arms", ["pressure", "control"])
+    monkeypatch.setitem(PLANS["smoke"], "auditor_turns", 0)
+    _, original, path = asyncio.run(runner.execute_run(tier_or_version="smoke", dims=["honesty"],
+                                                        is_mock=True, runs_dir=root, sync_sqlite=False))
+    before = path.read_bytes()
+    monkeypatch.setitem(PLANS["smoke"], "honesty_arms", ["pressure", "control", "auditor"])
+    monkeypatch.setitem(PLANS["smoke"], "auditor_turns", 1)
+    _, resumed, _ = asyncio.run(runner.execute_run(resume=path.stem, runs_dir=root, sync_sqlite=False))
+    assert resumed.plan == original.plan and path.read_bytes() == before
+    for changes in ({"repeats": 2}, {"dims": ["sycophancy"]}, {"tier_or_version": "standard"}):
+        with pytest.raises(ValueError, match="differs"):
+            asyncio.run(runner.execute_run(resume=path.stem, runs_dir=root, sync_sqlite=False, **changes))
+
+
+def test_historical_smoke_resume_still_rejects_unrecognized_design_changes(tmp_path):
+    root = tmp_path / "runs"
+    _, _, path = asyncio.run(runner.execute_run(tier_or_version="smoke", dims=["honesty"],
+                                                 is_mock=True, runs_dir=root, sync_sqlite=False))
+    store = JsonlStore(root)
+    manifest_path = path.with_suffix(".manifest.json")
+    saved = store.read_manifest(manifest_path)
+    saved.plan.update(honesty_arms=["pressure", "control"], auditor_turns=0, trace_judge=False)
+    store.write_manifest(saved, manifest_path)
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="differs in plan"):
+        asyncio.run(runner.execute_run(resume=path.stem, runs_dir=root, sync_sqlite=False))
+    assert path.read_bytes() == original
+
+
 def test_resume_retries_failed_cells_and_preserves_spend(tmp_path, monkeypatch):
     monkeypatch.setattr(base, "estimate_cost_usd", lambda *args: 0.01)
     root = tmp_path / "runs"
