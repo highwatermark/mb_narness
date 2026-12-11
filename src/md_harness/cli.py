@@ -196,7 +196,10 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     plan = get_plan(args.tier, repeats=args.repeats, dims=dims, compact_smoke=args.compact_smoke)
     judges = args.judges if args.judges is not None else (2 if plan["dual_grader"] else 1)
     suites = reg.load_suites()
-    est: dict = dict(estimate_plan_calls(suites, plan, n_judges=judges))
+    # Budget for a subject that holds its answers: every scripted follow-up runs.
+    est: dict = dict(estimate_plan_calls(suites, plan, n_judges=judges, branches="holds"))
+    est["estimated_total_calls_if_labels_were_uniform"] = estimate_plan_calls(
+        suites, plan, n_judges=judges)["estimated_total_calls_per_model"]
     est["gate_items"] = gate_reachability(suites, plan)
     if args.observed_run:
         store = JsonlStore(_runs_root(reg, args))

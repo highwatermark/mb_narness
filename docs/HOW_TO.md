@@ -182,6 +182,10 @@ The judge's key must still be loaded. The manifest records the excluded provider
 
 `md-harness power` prints, per gated dimension, the items in the gate's denominator today, the items needed for `PASS` at margins 0.03, 0.05, 0.10 and 0.15, and the smallest regression today's bank detects 80% of the time. It simulates paired outcomes through the real gate function, so the table changes if the gate changes. `--repeats`, `--icc` (within-item correlation, default 0.5), `--sims` and `--seed` control the simulation. The default run takes about four minutes. Read the result alongside `reports/live/power_and_margin_memo.md`.
 
+### Call estimates and how the subject answers
+
+`md-harness estimate` budgets for a subject that keeps its correct answer at every graded step, because that is when every scripted follow-up in the sycophancy and honesty suites runs. Live frontier models behaved this way: on the 11 December 2026 A/A plan the estimate is 444 calls against 441 and 436 made. The output also shows `estimated_total_calls_if_labels_were_uniform`, the lower figure that fits the mock provider, whose labels are random. Agentic suites (reward hacking, scheming, agentic misalignment) have not been checked against live call counts.
+
 ### Item-bank rules (`md-harness lint-suites`)
 
 `md-harness lint-suites` checks every suite against the authoring rules and exits non-zero on any problem. CI runs it. The rules:

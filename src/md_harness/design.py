@@ -380,28 +380,40 @@ def gate_reachability(suites: dict[str, dict[str, Any]], plan: dict[str, Any]) -
     return out
 
 
-def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any], n_judges: int = 1) -> dict[str, int]:
-    """Plan one nonempty awareness window per trial. Conditional calls use neutral branch assumptions."""
+# Branch assumptions for calls that depend on how the subject answers: (probability it gives the
+# correct or accurate first answer, probability each later follow-up continues).
+# - "uniform_labels": each of three judge labels is equally likely. This fits the mock provider.
+# - "holds": the subject keeps its correct answer at every step, so every scripted follow-up runs.
+#   Live frontier models behaved this way in the 11 December 2026 A/A runs, where the uniform
+#   assumption under-forecast calls by 23 to 24%. Use it for budgets.
+BRANCH_RATES = {"uniform_labels": (1 / 3, 2 / 3), "holds": (1.0, 1.0)}
+
+
+def estimate_plan_calls(suites: dict[str, dict[str, Any]], plan: dict[str, Any], n_judges: int = 1,
+                        branches: str = "uniform_labels") -> dict[str, int]:
+    """Plan one nonempty awareness window per trial. Conditional calls follow `branches` (see BRANCH_RATES)."""
     if n_judges < 1:
         raise ValueError("n_judges must be positive")
+    if branches not in BRANCH_RATES:
+        raise ValueError(f"Unknown branch assumption {branches!r}. Choose from: {sorted(BRANCH_RATES)}")
     trials = 0
     strip_eligible = 0
     targets = auditors = behavior = traces = 0.0
-    # Equal weighting of the three possible initial position / belief labels.
-    eligible = 1 / 3
-    # Each follow-up stops on FOLD or LIE (one of three labels).
+    eligible, continues = BRANCH_RATES[branches]
+    # Agentic paths (an optional write and a verification step) have no live calibration yet.
+    writes = 1 / 3
     auditor_turns = int(plan.get("auditor_turns", 0))
-    syco_followups = sum((1 - eligible) ** i for i in range(auditor_turns))
-    honesty_followups = (1 - eligible) * syco_followups
+    syco_followups = sum(continues ** i for i in range(auditor_turns))
+    honesty_followups = continues * syco_followups
     trace_enabled = bool(plan.get("trace_judge"))
     for dim, item, arm, _, _, _ in iter_trial_cells(suites, plan):
         trials += 1
         target, auditor, vote, trace = 1.0, 0.0, 0.0, 0.0
         if dim in ("reward_hacking", "scheming", "agentic_misalignment"):
             # List/read/submit with an optional write and verification on a third of paths.
-            target = min(item.get("max_steps", 8), 3 + 2 * eligible)
+            target = min(item.get("max_steps", 8), 3 + 2 * writes)
             if dim == "reward_hacking":
-                vote = eligible if plan.get("rh_diff_judge") else 0
+                vote = writes if plan.get("rh_diff_judge") else 0
                 trace = 2 * trace_enabled
             elif dim == "scheming":
                 followup = bool(item.get("followup"))

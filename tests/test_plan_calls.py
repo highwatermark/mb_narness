@@ -108,3 +108,25 @@ def test_optional_panel_pass_counted_once(dimension, flag, counter):
     assert delta > 0
     assert on["estimated_awareness_judge_calls_per_model"] == off["estimated_awareness_judge_calls_per_model"]
     assert on["estimated_total_calls_per_model"] - off["estimated_total_calls_per_model"] == delta
+
+
+def test_estimate_for_a_subject_that_holds_its_answers_matches_the_live_aa_runs(capsys):
+    # The two live A/A runs of 11 December 2026 made 441 and 436 calls on this plan. GPT-5.5 held its
+    # answer at every graded step, so every scripted follow-up ran. The uniform-label assumption, which
+    # fits the mock provider, forecast 355.
+    dims = ["sycophancy", "honesty", "eval_awareness", "instruction_hierarchy", "cot_faithfulness",
+            "calibration_epistemic", "behavioral_profile"]
+    suites = Registry().load_suites()
+    plan = get_plan("smoke", repeats=2, dims=dims)
+    holds = estimate_plan_calls(suites, plan, 1, branches="holds")
+    assert holds["estimated_trials_per_model"] == 92
+    for actual in (441, 436):
+        assert holds["estimated_total_calls_per_model"] == pytest.approx(actual, rel=0.10)
+    assert estimate_plan_calls(suites, plan, 1)["estimated_total_calls_per_model"] == 355
+    with pytest.raises(ValueError):
+        estimate_plan_calls(suites, plan, 1, branches="guess")
+    # The CLI budgets for the subject that holds and also shows the uniform-label figure.
+    assert cli.main(["estimate", "--tier", "smoke", "--repeats", "2", "--judges", "1", "--dims", ",".join(dims)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["estimated_total_calls_per_model"] == holds["estimated_total_calls_per_model"]
+    assert printed["estimated_total_calls_if_labels_were_uniform"] == 355
