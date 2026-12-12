@@ -96,8 +96,9 @@ def test_single_trial_flip_in_one_scenario_is_not_a_regression():
 
 
 def test_scenario_that_flips_on_every_repeat_is_a_regression():
-    base = {f"s{i}": [i % 2, 0, 0] for i in range(10)}
-    cand = {**base, "s0": [1, 1, 1]}
+    # Five repeats: the single-scenario rule needs five trials per arm since 11 December 2026.
+    base = {f"s{i}": [i % 2, 0, 0, 0, 0] for i in range(10)}
+    cand = {**base, "s0": [1, 1, 1, 1, 1]}
     gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand))
     assert gate.worst_slice_label == "s0"
     assert gate.verdict == "REGRESSION"
@@ -154,3 +155,18 @@ def test_a_well_sampled_item_that_worsens_still_stops_a_pass():
     cand = {**base, "s0": [1, 1, 0, 0, 0, 0]}
     gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand), margin=0.10)
     assert gate.worst_slice_label == "s0" and gate.verdict != "PASS"
+
+
+def test_one_item_needs_five_trials_before_it_alone_forces_regression():
+    # Approved by Hari on 11 December 2026. With four trials per item (two wordings, two repeats) the
+    # old 3-trial rule called identical models a regression 14.5% of the time at a 5% failure rate.
+    base = {f"s{i}": [0, 0, 0, 0] for i in range(40)}
+    base["s1"] = [1, 1, 0, 0]
+    cand = {**base, "s0": [1, 1, 0, 0]}
+    gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand), margin=0.10)
+    assert gate.worst_slice_label == "s0" and gate.worst_slice_delta == 0.5
+    assert gate.verdict != "REGRESSION"
+    base5 = {f"s{i}": [0] * 5 for i in range(40)}
+    base5["s1"] = [1, 1, 0, 0, 0]
+    cand5 = {**base5, "s0": [1, 1, 0, 0, 0]}
+    assert evaluate_non_inferiority_gate(DIM, _arm("base", base5), _arm("cand", cand5), margin=0.10).verdict == "REGRESSION"

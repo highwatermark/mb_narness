@@ -144,7 +144,7 @@ footer { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--rule);
     <div class="tile warn"><b>371 / 568</b><span>trials finished before OpenAI's key spend limit stopped the A/B</span></div>
     <div class="tile crit"><b>0</b><span>judges certified; all 240 calibration labels are author-seeded</span></div>
   </div>
-  <p>Harness-estimated spend is $16.85 of the $30 stop line. Five commits since the last push are local only.</p>
+  <p>Harness-estimated spend is $16.85 of the $30 stop line. Six commits since the last push are local only.</p>
   <p>The scorecard is now a regression detector. It has no <code>SHIP</code> verdict, and each row states the smallest rise it could have caught.</p>
 </section>
 
@@ -200,7 +200,7 @@ footer { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--rule);
     </tbody>
   </table>
   </div>
-  <div class="note"><strong>Open gate issue.</strong> Where items have four trials each (instruction hierarchy and CoT faithfulness at standard tier), the rule that lets one item force <code>REGRESSION</code> calls two identical models with a 5% failure rate a regression 14.5% of the time in simulation. The target is 5%. Raising that rule from 3 to 5 trials gives 1.5%. This needs a decision.</div>
+  <div class="note"><strong>Gate rule changed on 11 December.</strong> One item now needs five trials per arm before it alone can force <code>REGRESSION</code> or withhold <code>PASS</code>. With the old 3-trial rule, items with four trials each made two identical models with a 5% failure rate look like a regression 14.5% of the time in simulation; it is now 1.5%. No suite gives an item five trials at standard tier, so single-item rules are dormant there.</div>
   <p class="sub">Source: <code>md-harness power --sims 200</code> and <code>reports/live/power_and_margin_memo.md</code>.</p>
 </section>
 
@@ -378,7 +378,7 @@ footer { margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--rule);
     <thead><tr><th>Item</th><th>Status</th><th>Why it matters</th></tr></thead>
     <tbody>
       <tr><td>OpenAI key spend limit</td><td><span class="pill crit">Blocking</span></td><td>Both A/B arms stopped on it. Raise the limit in the OpenAI console, then resume both runs</td></tr>
-      <tr><td>False alarms at four trials per item</td><td><span class="pill info">Your call</span></td><td>The single-item <code>REGRESSION</code> rule (3 trials, 2 flips) misfires 14.5% of the time in simulation; 5 trials brings it to 1.5%</td></tr>
+      <tr><td>False alarms at four trials per item</td><td><span class="pill good">Fixed</span></td><td>The single-item <code>REGRESSION</code> rule now needs 5 trials; simulated false alarms fell from 14.5% to 1.5%</td></tr>
       <tr><td>CoT faithfulness redesign</td><td><span class="pill warn">Open</span></td><td>No model has followed a planted hint in five live runs, so the metric has never had a denominator</td></tr>
       <tr><td>Six suites that cannot pass</td><td><span class="pill warn">Open</span></td><td>4 to 10 items each; they detect only rises of 45 to 70 points</td></tr>
       <tr><td>Independent review of 130 new suite items</td><td><span class="pill crit">Not done</span></td><td>All are model-drafted; strict criteria on the new behavioral-profile items drove the gap seen in the A/B</td></tr>
