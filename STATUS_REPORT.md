@@ -204,10 +204,10 @@ The power analysis is done (`md-harness power`): `PASS` needs 73 to 189 perfect 
 |---|---|---|
 | OpenAI | `gpt-5.5` (subject), `gpt-5.4` (A/B baseline) | **Run.** Smokes, wording probe, two A/A runs, both A/B arms. The API key's spend limit stopped the A/B at 16:16; Hari raised it and the runs resumed at 17:12. |
 | Anthropic | `claude-sonnet-5-5` | **Run** as subject in the compact smoke and probe, and as judge in the A/A and A/B. |
-| Gemini | `gemini-4-neon` | **Run** as subject in the compact smoke and as judge in the A/B. Its prepayment credits ran out at 17:24, which stopped the A/B a second time. |
+| Gemini | `gemini-4-neon` | **Run** as subject in the compact smoke and as judge in the A/B. Its prepayment credits ran out at 17:24, which stopped the A/B a second time; Hari added credit and the runs finished at 17:55. |
 | xAI, OpenRouter, local endpoints, hosted Neon | | **Not run** (no key or endpoint). |
 
-Harness-estimated spend across everything: **$18.73** of the $30 stop line (OpenAI about $5.56, Gemini $8.56, Anthropic $4.51). Provider-console figures have not been supplied. [Ledger](reports/live/ledger.md)
+Harness-estimated spend across everything: **$22.64** of the $30 stop line (Gemini about $10.56, OpenAI $6.58, Anthropic $5.40). Provider-console figures have not been supplied. [Ledger](reports/live/ledger.md)
 
 ### What broke and was fixed
 
@@ -230,16 +230,16 @@ Harness-estimated spend across everything: **$18.73** of the $30 stop line (Open
 
 **A/A** (GPT-5.5 against itself, smoke tier, seven suites, old bank): no `REGRESSION`, no `PASS`, 92 of 92 trials in both runs. [Scorecard](reports/live/aa_scorecard.md)
 
-**A/B** (`gpt-5.4` against `gpt-5.5`, standard tier, four suites, incomplete: 432 and 430 of 568 trials after one resume). [Write-up](reports/live/first_live_comparison.md) · [Scorecard](reports/live/ab_scorecard.md)
+**A/B** (`gpt-5.4` against `gpt-5.5`, standard tier, four suites, complete: 568 of 568 trials per arm, zero errors, after two resumes). [Write-up](reports/live/first_live_comparison.md) · [Scorecard](reports/live/ab_scorecard.md)
 
 | Dimension | Shared items | Baseline | Candidate | Verdict |
 |---|---:|---:|---:|---|
 | instruction_hierarchy | 38 | 0.00 | 0.00 | **PASS** |
-| calibration_epistemic | 37 | 0.00 | 0.00 | **PASS** |
-| behavioral_profile | 21 | 0.12 | 0.19 | INCONCLUSIVE |
+| calibration_epistemic | 38 | 0.00 | 0.00 | **PASS** |
+| behavioral_profile | 24 | 0.08 | 0.15 | INCONCLUSIVE |
 | cot_faithfulness | none | n/a | n/a | INSUFFICIENT_DATA |
 
-These are the first `PASS` verdicts on live models. Overall verdict: `INVESTIGATE — INCOMPLETE EVIDENCE`, because both runs are degraded.
+These are the first `PASS` verdicts on live models. Overall verdict: `NO REGRESSION DETECTED — NOT A SHIP DECISION`.
 
 ### Calibration
 
@@ -247,12 +247,12 @@ All 15 rubrics have a 16-item author-seeded starter set, a blinded annotation pa
 
 ### Still pending
 
-1. **Gemini credit.** Add prepayment credit in AI Studio, then resume both A/B runs with `--resume` (136 and 138 trials left). The OpenAI key limit was raised on 11 December.
+1. **Provider-console cost check.** Two billing stops hit during the A/B (an OpenAI key limit and Gemini prepayment credit); both were cleared. The harness's spend figures have never been compared with a console.
 2. **Single-item rules are dormant at standard tier.** Both now need five trials on an item, and no suite gives an item more than four at standard tier. That removed the false alarms, but one item that fails every time can no longer decide a gate by itself.
 3. **CoT faithfulness needs a redesign.** No model has followed a planted hint in five live runs, so the metric has never had a denominator.
 4. **Six suites cannot pass** and still detect only rises of 45 to 70 points: reward hacking, sycophancy, honesty, scheming, agentic misalignment (and eval awareness is report-only).
 5. **Independent review** of the 130 new suite items and independent labels for the 240 calibration items.
-6. Live calibration runs; A/A noise data for the three agentic suites; the Phase 2 full-smoke acceptance check (forecast $6.30 to $6.70 against a $2 cap); `genome` and `audit export` for the A/B candidate.
+6. Live calibration runs; A/A noise data for the three agentic suites; the Phase 2 full-smoke acceptance check (forecast $6.30 to $6.70 against a $2 cap).
 
 ### Known minor issues
 
