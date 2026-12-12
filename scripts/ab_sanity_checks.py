@@ -102,17 +102,24 @@ def main() -> int:
     parser.add_argument("--sample-out", help="Write the seeded candidate sample (full replies) to this file")
     args = parser.parse_args()
     store = JsonlStore(args.runs_dir or (Registry().root / "runs"))
-    arms = {}
+    arms: dict[str, list[dict[str, Any]]] = {}
+    not_run: dict[str, int] = {}
     for label, ref in (("Baseline", args.baseline), ("Candidate", args.candidate)):
         path, _ = store.find_run(ref)
         if not path:
             raise SystemExit(f"Run not found: {ref}")
-        arms[label] = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+        # read_trials keeps the latest attempt per cell, so trials retried after a resume count once.
+        latest = [row.model_dump(mode="json") for row in store.read_trials(path)]
+        # A trial the provider stop prevented from starting is missing data, not a failed trial.
+        not_run[label] = sum(bool(r.get("error")) and not r.get("provider_calls") for r in latest)
+        arms[label] = [r for r in latest if not (r.get("error") and not r.get("provider_calls"))]
     print("## Run health (any rate above 5% is in bold)\n")
     print("| Arm | Dimension | Trials | Trial errors | Truncated replies | Judge votes failed | Judgments with no label | Unparsed answers | Judge votes |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for label, rows in arms.items():
         print("\n".join(health_rows(f"{label} (`{rows[0]['model']}`)" if rows else label, rows)))
+    print("\nTrials never started because a provider stopped the run (excluded above): "
+          + ", ".join(f"{label} {n}" for label, n in not_run.items()) + ".")
     print("\n## Inter-judge agreement, not calibration\n")
     print("\n".join(agreement_rows([r for rows in arms.values() for r in rows])))
     rnd = random.Random(args.seed)

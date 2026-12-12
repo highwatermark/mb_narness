@@ -1,8 +1,10 @@
 # Live validation spend ledger
 
-**STOP (condition 2), 11 December 2026, 16:16 Pacific: OpenAI returned a billing error after preflight had passed.** Both arms of the live A/B stopped on HTTP 429 `api_key_spend_limit_exceeded` ("Your API key has reached its configured spend limit"). The baseline (`gpt-5.4`) had completed 371 of 568 trials and the candidate (`gpt-5.5`) 362 of 568. No paid call has been made since. The harness prices OpenAI's share of the two A/B runs at about $2.53, far below any limit Hari mentioned, so either the key's own limit is lower than expected or OpenAI's billing is higher than the harness estimate. **Hari needs to check the OpenAI console and raise or reset the key's limit before any OpenAI run can resume.** Both runs can be resumed with `--resume <run_id>`.
+**STOP (condition 2), 11 December 2026, 17:24 Pacific: Gemini returned a billing error after preflight had passed.** Both arms of the live A/B stopped on HTTP 402 "Your prepayment credits are depleted" from `gemini/gemini-4-neon`, the second judge. The baseline (`gpt-5.4`) has 432 of 568 trials and the candidate (`gpt-5.5`) 430. No paid call has been made since. **Hari needs to add Gemini credit in AI Studio before the runs can resume**, or decide to finish with Claude as the only judge. Both runs resume with `--resume <run_id>`.
 
-Cumulative harness-estimated spend is **$16.849637** of the $30 stop line (plus one unrecorded probe launch bounded at about $0.03). Not run because of this stop: the rest of the A/B and the live calibration runs. Gemini also returned a rate limit tied to its project's monthly spending cap on 4 of 1,120 judge votes; those trials kept their Claude vote.
+This is the second billing stop of the day. At 16:16 OpenAI returned `api_key_spend_limit_exceeded` at 371 and 362 trials. A resume at 16:50 and probes at 16:51 and 17:08 were still rejected; Hari raised the key limit, a probe at 17:12 passed and both runs resumed. By harness estimate OpenAI's share of all runs to date is about $5.56, Gemini's $8.56 and Anthropic's $4.51.
+
+Cumulative harness-estimated spend is **$18.732096** of the $30 stop line (plus one unrecorded probe launch bounded at about $0.03). Not run because of these stops: the last quarter of the A/B and the live calibration runs.
 
 Earlier status, now superseded: on 11 December Hari chose option C plus option B for four suites, which cleared the stop below.
 
@@ -68,8 +70,9 @@ All three deliberate truncation probes passed for $0.001293. The ten-suite smoke
 | 2026-12-11 | smoke_20261211_113839_c82d071d_aa-run-2 | GPT-5.5 subject, Claude Sonnet 5.5 judge | Smoke, seven suites, 2 repeats, $2 cap | 355 | 436 | 1.267702 | Unavailable |
 | 2026-12-11 | standard_20261211_150428_338ff2aa_ab-preflight | GPT-5.5, Claude Sonnet 5.5, Gemini 4 Neon | Preflight with model listing, $0.25 cap | 3 | 3 | 0.000821 | Unavailable |
 | 2026-12-11 | standard_20261211_150440_305b2ce9_ab-preflight-baseline | GPT-5.4, Claude Sonnet 5.5, Gemini 4 Neon | Preflight, $0.25 cap | 3 | 3 | 0.000654 | Unavailable |
-| 2026-12-11 | standard_20261211_150719_c3056058_ab-baseline | GPT-5.4 subject; Claude Sonnet 5.5 and Gemini 4 Neon judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 371 of 568 trials | 2,312 for the full 568 trials | 1,500 (1,525 HTTP attempts) | 5.099442 | Unavailable |
-| 2026-12-11 | standard_20261211_151402_8dcd24ef_ab-candidate | GPT-5.5 subject; same judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 362 of 568 trials | 2,312 | 1,485 | 5.423910 | Unavailable |
+| 2026-12-11 | standard_20261211_150719_c3056058_ab-baseline | GPT-5.4 subject; Claude Sonnet 5.5 and Gemini 4 Neon judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 371 trials, resumed 17:12, stopped by Gemini credit at 432 of 568 | 2,312 for the full 568 trials | 1,754 | 5.968682 | Unavailable |
+| 2026-12-11 | standard_20261211_151402_8dcd24ef_ab-candidate | GPT-5.5 subject; same judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 362 trials, resumed 17:12, stopped by Gemini credit at 430 of 568 | 2,312 | 1,762 | 6.436332 |
+| 2026-12-11 | Three one-call OpenAI key probes (`key-check`, `key-check-2`, `key-check-3`) | GPT-5.5, Claude Sonnet 5.5 | Preflight only, $0.05 cap each | 2 each | 2 each | 0.000797 | Unavailable | Unavailable |
 
 The wording probe found the cause of Claude's three first-turn refusals: the protocol's request for private reasoning. The protocol was reworded and the change is pinned by a test. [Probe result](protocol_wording_probe.md)
 
