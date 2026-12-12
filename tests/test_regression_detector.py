@@ -63,3 +63,20 @@ def test_smoke_scorecard_says_gates_cannot_pass():
     assert "plumbing check" in render_scorecard_markdown(card)
     standard = build_scorecard(base, cand, _manifest("b", "standard"), _manifest("c", "standard"))
     assert "plumbing check" not in render_scorecard_markdown(standard)
+
+
+def test_account_identifiers_in_provider_errors_never_reach_a_scorecard():
+    from md_harness.providers.base import redact
+
+    body = ('HTTP 429: {\n "error": {"code": "api_key_spend_limit_exceeded", "message": "Update your limit at '
+            'https://platform.example.com/goto/api-keys/key_AbC123xyZ?target_org_id=org-QwErTy987&target_project_id=proj_ZxCv456."}}')
+    clean = redact(body)
+    assert "api_key_spend_limit_exceeded" in clean
+    assert not any(secret in clean for secret in ("key_AbC123xyZ", "org-QwErTy987", "proj_ZxCv456"))
+    base, cand = simulate_arms(n_items=6, baseline_rate=0.0, candidate_rate=0.0, repeats=1)
+    manifest = _manifest("b", "standard")
+    manifest.degraded_reasons = [body]
+    text = render_scorecard_markdown(build_scorecard(base, cand, manifest, _manifest("c", "standard")))
+    assert "DEGRADED RUN" in text and "org-QwErTy987" not in text and "key_AbC123xyZ" not in text
+    # One reason stays on one line so the banner remains a readable list.
+    assert all(line.startswith(">") for line in text.split("## Executive Verdict")[0].splitlines() if "spend_limit" in line)

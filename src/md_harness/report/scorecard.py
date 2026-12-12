@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from md_harness.design import ALL_10_DIMS
+from md_harness.providers.base import redact
 from md_harness.report.health import run_health
 from md_harness.report.refusals import (
     refusal_details,
@@ -86,7 +87,7 @@ def build_scorecard(
     degraded = []
     for arm, rows, man in (("Baseline", baseline_records, baseline_manifest), ("Candidate", candidate_records, candidate_manifest)):
         reasons = run_health(rows, man, max_error_rate)
-        degraded.extend(f"{arm} — {why}" for why in reasons)
+        degraded.extend(f"{arm} — {' '.join(redact(why).split())}" for why in reasons)
     if degraded and not allow_degraded:
         overall = "INVALID — DEGRADED RUN"
     is_mock = bool((baseline_manifest and baseline_manifest.is_mock) or (candidate_manifest and candidate_manifest.is_mock)

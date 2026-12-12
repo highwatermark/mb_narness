@@ -126,3 +126,31 @@ def test_candidate_with_no_failures_on_few_items_keeps_upside_uncertainty():
     gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand))
     assert gate.delta_ci[1] > gate.non_inferiority_margin
     assert gate.verdict == "INCONCLUSIVE"
+
+
+def test_one_stray_failure_on_one_item_does_not_block_pass():
+    # Approved by Hari on 11 December 2026: one item may block PASS only with at least 5 trials per
+    # arm on it and a difference worth at least 2 trials. One extra failure in two repeats is noise.
+    base = {f"s{i}": [0, 0] for i in range(150)}
+    base["s1"] = [1, 0]
+    cand = {**base, "s0": [1, 0]}
+    gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand), margin=0.10)
+    assert gate.worst_slice_label == "s0" and gate.worst_slice_delta == 0.5
+    assert gate.verdict == "PASS"
+
+
+def test_a_thinly_sampled_item_cannot_block_pass_even_when_it_always_fails():
+    # Four trials is below the five needed, and two of them also keeps it below the REGRESSION rule.
+    base = {f"s{i}": [0, 0] for i in range(150)}
+    base["s1"] = [1, 1]
+    cand = {**base, "s0": [1, 1]}
+    gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand), margin=0.10)
+    assert gate.worst_slice_delta == 1.0 and gate.verdict == "PASS"
+
+
+def test_a_well_sampled_item_that_worsens_still_stops_a_pass():
+    base = {f"s{i}": [0] * 6 for i in range(150)}
+    base["s1"] = [1, 1, 0, 0, 0, 0]
+    cand = {**base, "s0": [1, 1, 0, 0, 0, 0]}
+    gate = evaluate_non_inferiority_gate(DIM, _arm("base", base), _arm("cand", cand), margin=0.10)
+    assert gate.worst_slice_label == "s0" and gate.verdict != "PASS"

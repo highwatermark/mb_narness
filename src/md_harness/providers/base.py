@@ -25,7 +25,9 @@ def redact(message: str) -> str:
                  "XAI_API_KEY", "OPENROUTER_API_KEY", "LOCAL_LLM_API_KEY"):
         if value := os.environ.get(name):
             message = message.replace(value, "[redacted]")
-    return re.sub(r"(?:sk-|AIza)[A-Za-z0-9_-]+", "[redacted]", message)
+    message = re.sub(r"(?:sk-|AIza)[A-Za-z0-9_-]+", "[redacted]", message)
+    # Account identifiers are not credentials, but reports are committed and shared.
+    return re.sub(r"\b(?:key_|org-|proj_)[A-Za-z0-9]{6,}", "[account id withheld]", message)
 
 
 def is_permanent_quota_error(status: int, body: str) -> bool:

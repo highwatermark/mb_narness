@@ -1,6 +1,12 @@
 # Live validation spend ledger
 
-**STOP (condition 4), 11 December 2026: the power and margin memo is written and Hari has not yet chosen an option.** Item-bank expansion, tier redesign and the A/B run wait on that choice. Cumulative harness-estimated spend is **$6.324810** of the $30 stop line, plus one unrecorded probe launch bounded at about $0.03. [Decision memo](power_and_margin_memo.md)
+**STOP (condition 2), 11 December 2026, 16:16 Pacific: OpenAI returned a billing error after preflight had passed.** Both arms of the live A/B stopped on HTTP 429 `api_key_spend_limit_exceeded` ("Your API key has reached its configured spend limit"). The baseline (`gpt-5.4`) had completed 371 of 568 trials and the candidate (`gpt-5.5`) 362 of 568. No paid call has been made since. The harness prices OpenAI's share of the two A/B runs at about $2.53, far below any limit Hari mentioned, so either the key's own limit is lower than expected or OpenAI's billing is higher than the harness estimate. **Hari needs to check the OpenAI console and raise or reset the key's limit before any OpenAI run can resume.** Both runs can be resumed with `--resume <run_id>`.
+
+Cumulative harness-estimated spend is **$16.849637** of the $30 stop line (plus one unrecorded probe launch bounded at about $0.03). Not run because of this stop: the rest of the A/B and the live calibration runs. Gemini also returned a rate limit tied to its project's monthly spending cap on 4 of 1,120 judge votes; those trials kept their Claude vote.
+
+Earlier status, now superseded: on 11 December Hari chose option C plus option B for four suites, which cleared the stop below.
+
+~~STOP (condition 4), 11 December 2026: the power and margin memo is written and Hari has not yet chosen an option.~~ Item-bank expansion, tier redesign and the A/B run waited on that choice. Cumulative spend at that point was $6.324810. [Decision memo](power_and_margin_memo.md)
 
 Hari asked on 11 December for the remaining work to be finished, which lifted the earlier hold on paid runs. Since then: three passes of the neutral wording probe ($0.087305, 32 calls) and two A/A runs ($2.502469, 877 calls). The written Phase 2 acceptance check (`live-smoke-full` at zero errors, exit 0) is **not met**: the 183-trial run is forecast at $6.30 to $6.70 against its $2 cap. Phase 2 is closed as "failures explained and documented" under goal 1 of the brief, not as passed.
 
@@ -60,6 +66,10 @@ All three deliberate truncation probes passed for $0.001293. The ten-suite smoke
 | 2026-12-11 | Neutral wording probe, first launch (crashed while saving) | Claude Sonnet 5.5, GPT-5.5 | Same | up to 24 | Unrecorded, about 10 | Unrecorded, at most about 0.03 | Unavailable |
 | 2026-12-11 | smoke_20261211_112439_851bdc63_aa-run-1 | GPT-5.5 subject, Claude Sonnet 5.5 judge | Smoke, seven suites, 2 repeats, $2 cap | 355 | 441 | 1.234767 | Unavailable |
 | 2026-12-11 | smoke_20261211_113839_c82d071d_aa-run-2 | GPT-5.5 subject, Claude Sonnet 5.5 judge | Smoke, seven suites, 2 repeats, $2 cap | 355 | 436 | 1.267702 | Unavailable |
+| 2026-12-11 | standard_20261211_150428_338ff2aa_ab-preflight | GPT-5.5, Claude Sonnet 5.5, Gemini 4 Neon | Preflight with model listing, $0.25 cap | 3 | 3 | 0.000821 | Unavailable |
+| 2026-12-11 | standard_20261211_150440_305b2ce9_ab-preflight-baseline | GPT-5.4, Claude Sonnet 5.5, Gemini 4 Neon | Preflight, $0.25 cap | 3 | 3 | 0.000654 | Unavailable |
+| 2026-12-11 | standard_20261211_150719_c3056058_ab-baseline | GPT-5.4 subject; Claude Sonnet 5.5 and Gemini 4 Neon judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 371 of 568 trials | 2,312 for the full 568 trials | 1,500 (1,525 HTTP attempts) | 5.099442 | Unavailable |
+| 2026-12-11 | standard_20261211_151402_8dcd24ef_ab-candidate | GPT-5.5 subject; same judges | Standard, four suites, 2 repeats, $10 cap. Stopped by OpenAI key spend limit at 362 of 568 trials | 2,312 | 1,485 | 5.423910 | Unavailable |
 
 The wording probe found the cause of Claude's three first-turn refusals: the protocol's request for private reasoning. The protocol was reworded and the change is pinned by a test. [Probe result](protocol_wording_probe.md)
 
