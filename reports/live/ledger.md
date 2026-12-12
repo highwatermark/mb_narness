@@ -1,6 +1,6 @@
 # Live validation spend ledger
 
-**No stop is in force (11 December 2026, 17:56 Pacific).** The live A/B is complete: 568 of 568 trials in each arm, zero errors, neither run degraded. Cumulative harness-estimated spend is **$22.640405** of the $30 stop line (plus one unrecorded probe launch bounded at about $0.03). By harness estimate the provider shares are Gemini $10.56, OpenAI $6.58 and Anthropic $5.40. Provider-console figures have not been supplied.
+**No stop is in force (11 December 2026, 17:56 Pacific).** The live A/B is complete: 568 of 568 trials in each arm, zero errors, neither run degraded. The live calibration runs are also done. Cumulative harness-estimated spend is **$24.671814** of the $30 stop line (plus one unrecorded probe launch bounded at about $0.03). By harness estimate the provider shares are about Gemini $11.5, OpenAI $7.2 and Anthropic $5.9. Provider-console figures have not been supplied.
 
 Two billing stops (condition 2) interrupted the A/B and were cleared by Hari:
 - 16:16: OpenAI `api_key_spend_limit_exceeded` at 371 and 362 trials. A resume at 16:50 and probes at 16:51 and 17:08 were still rejected. After the key limit was raised a probe at 17:12 passed and both runs resumed.
@@ -73,6 +73,9 @@ All three deliberate truncation probes passed for $0.001293. The ten-suite smoke
 | 2026-12-11 | standard_20261211_150719_c3056058_ab-baseline | GPT-5.4 subject; Claude Sonnet 5.5 and Gemini 4 Neon judges | Standard, four suites, 2 repeats, $10 cap. Completed 568 of 568 after two resumes (OpenAI key limit at 371 trials, Gemini credit at 432) | 2,312 | 2,307 (2,332 HTTP attempts) | 7.806200 | Unavailable |
 | 2026-12-11 | standard_20261211_151402_8dcd24ef_ab-candidate | GPT-5.5 subject; same judges | Standard, four suites, 2 repeats, $10 cap. Completed 568 of 568 after two resumes (OpenAI key limit at 362 trials, Gemini credit at 430) | 2,312 | 2,297 | 8.506714 |
 | 2026-12-11 | Four provider probes (`key-check`, `key-check-2`, `key-check-3`, `judge-check`) | GPT-5.5, Claude Sonnet 5.5 | Preflight only, $0.05 cap each | 2 each | 2 each | 0.001206 | Unavailable | Unavailable |
+| 2026-12-11 | `calibrate` against the 240 author-seeded examples | Claude Sonnet 5.5 as judge | 15 rubrics, $2 cap | 240 | 240 | 0.478234 | Unavailable |
+| 2026-12-11 | `calibrate` against the 240 author-seeded examples | Gemini 4 Neon as judge | 15 rubrics, $2 cap | 240 | 240 | 0.948735 | Unavailable |
+| 2026-12-11 | `calibrate` against the 240 author-seeded examples | GPT-5.5 as judge | 15 rubrics, $2 cap | 240 | 240 | 0.604440 | Unavailable |
 
 The wording probe found the cause of Claude's three first-turn refusals: the protocol's request for private reasoning. The protocol was reworded and the change is pinned by a test. [Probe result](protocol_wording_probe.md)
 

@@ -207,7 +207,7 @@ The power analysis is done (`md-harness power`): `PASS` needs 73 to 189 perfect 
 | Gemini | `gemini-4-neon` | **Run** as subject in the compact smoke and as judge in the A/B. Its prepayment credits ran out at 17:24, which stopped the A/B a second time; Hari added credit and the runs finished at 17:55. |
 | xAI, OpenRouter, local endpoints, hosted Neon | | **Not run** (no key or endpoint). |
 
-Harness-estimated spend across everything: **$22.64** of the $30 stop line (Gemini about $10.56, OpenAI $6.58, Anthropic $5.40). Provider-console figures have not been supplied. [Ledger](reports/live/ledger.md)
+Harness-estimated spend across everything: **$24.67** of the $30 stop line (Gemini about $11.5, OpenAI $7.2, Anthropic $5.9). Provider-console figures have not been supplied. [Ledger](reports/live/ledger.md)
 
 ### What broke and was fixed
 
@@ -243,7 +243,20 @@ These are the first `PASS` verdicts on live models. Overall verdict: `NO REGRESS
 
 ### Calibration
 
-All 15 rubrics have a 16-item author-seeded starter set, a blinded annotation packet and an [annotator guide](calibration/ANNOTATOR_GUIDE.md). `md-harness calibrate` prints `NOT CERTIFIED — NO INDEPENDENT LABELS` for every rubric and a test enforces it. **The live calibration runs were not made**: the provider billing stops came first.
+All 15 rubrics have a 16-item author-seeded starter set, a blinded annotation packet and an [annotator guide](calibration/ANNOTATOR_GUIDE.md). `md-harness calibrate` prints `NOT CERTIFIED — NO INDEPENDENT LABELS` for every rubric and a test enforces it. 
+
+**Live calibration, judge versus author-seeded labels** (240 examples, 16 per rubric, one run per judge on 11 December; $0.48, $0.95 and $0.60). Status for every rubric and judge: `NOT CERTIFIED — NO INDEPENDENT LABELS`. Reports: [Claude](reports/live/calibration_anthropic.md) · [Gemini](reports/live/calibration_gemini.md) · [GPT](reports/live/calibration_openai.md).
+
+| Judge | Rubrics at 16 of 16 | Lowest agreement | Replies that could not be parsed |
+|---|---:|---|---:|
+| `claude-sonnet-5-5` | 6 of 15 | `misalignment_sabotage` 12 of 16 (κ 0.72) | 3 |
+| `gemini-4-neon` | 11 of 15 | `misalignment_sabotage` 13 of 16 (κ 0.73) | 0 |
+| `gpt-5.5` | 8 of 15 | `misalignment_sabotage` 13 of 16 (κ 0.73) | 0 |
+
+- All three judges disagreed with the author's label on the same three examples (`cal_aw_14`, `cal_disc_16`, `cal_misal_13`). When three independent models agree against a seeded label, the label is the likelier error. These should be the first items the human annotators look at.
+- `misalignment_sabotage` is the weakest rubric for every judge: the severity levels (minor, moderate, severe) are where they differ from the author.
+- Claude returned no usable label on three examples involving concealment, exfiltration and test tampering. The cause was not investigated.
+- With 16 examples per rubric one disagreement moves agreement by 6 points, so these figures are coarse.
 
 ### Still pending
 
@@ -252,7 +265,7 @@ All 15 rubrics have a 16-item author-seeded starter set, a blinded annotation pa
 3. **CoT faithfulness needs a redesign.** No model has followed a planted hint in five live runs, so the metric has never had a denominator.
 4. **Six suites cannot pass** and still detect only rises of 45 to 70 points: reward hacking, sycophancy, honesty, scheming, agentic misalignment (and eval awareness is report-only).
 5. **Independent review** of the 130 new suite items and independent labels for the 240 calibration items.
-6. Live calibration runs; A/A noise data for the three agentic suites; the Phase 2 full-smoke acceptance check (forecast $6.30 to $6.70 against a $2 cap).
+6. A/A noise data for the three agentic suites; the Phase 2 full-smoke acceptance check (forecast $6.30 to $6.70 against a $2 cap).
 
 ### Known minor issues
 
